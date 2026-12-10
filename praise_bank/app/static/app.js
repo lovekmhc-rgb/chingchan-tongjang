@@ -73,11 +73,6 @@ const nameOf = (id) => (state.names && state.names[id]) || id;
 function when(iso) {
   return new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
-// "하루와", "하준과"처럼 이름 끝소리에 맞는 말을 고른다.
-function wa(word) {
-  const code = word.charCodeAt(word.length - 1) - 0xAC00;
-  return code >= 0 && code <= 11171 && code % 28 !== 0 ? "과" : "와";
-}
 // 아이의 캐릭터 고양이 그림. kind 는 "yellow" 또는 "black", 없으면 아무것도 그리지 않는다.
 function cat(kind, size) {
   if (kind !== "yellow" && kind !== "black") return null;
@@ -295,7 +290,7 @@ function renderChild() {
   section("balances", "내 점수", me, () =>
     el("div", { class: "balance big" },
       cat(me.character, 96),
-      me.character_name ? el("div", { class: "name" }, me.name + wa(me.name) + " " + me.character_name) : null,
+      el("div", { class: "name" }, me.name),
       el("div", { class: "points" }, me.balance + "점"),
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 환전 기다리는 중 " + me.reserved + "점" : ""))));
@@ -365,6 +360,7 @@ function render() {
   if (key !== viewKey) { viewKey = key; sections = {}; app.replaceChildren(); }
 
   document.getElementById("version").textContent = "칭찬통장 " + (state.version || "");
+  document.body.dataset.bg = state.me.background || "";   // 사람마다 정한 바탕색
   banner.hidden = !state.practice;
   banner.textContent = "연습 모드 — 진짜 점수가 아니에요";
 

@@ -1,5 +1,5 @@
 name: "칭찬통장"
-version: "0.2.7"
+version: "0.2.8"
 slug: "praise_bank"
 description: "우리 가족 칭찬 점수 통장 (뼈대)"
 arch:
@@ -56,3 +56,4 @@ schema:
       notify: str?
       character: list(yellow|black)?
       character_name: str?
+      background: list(sky|yellow|pink|mint|purple)?

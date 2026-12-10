@@ -18,7 +18,7 @@
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  background: var(--sky);
+  background: var(--page, var(--sky));
   color: var(--text);
   font: 400 25px/1.2 var(--round);
 }
@@ -152,3 +152,9 @@ ul.list li.editing + li { border-top: 0; }
 
 /* 내역 넘겨 보기 */
 .pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--line); }
+
+/* 사람마다 고른 바탕색 (설정의 background). 안 고르면 하늘색 그대로. */
+body[data-bg="yellow"] { --page: #FFF3B8; }
+body[data-bg="pink"]   { --page: #FFE1EC; }
+body[data-bg="mint"]   { --page: #D8F5E3; }
+body[data-bg="purple"] { --page: #E9E1FF; }

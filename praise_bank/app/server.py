@@ -66,6 +66,10 @@ def load_options():
     return DEV_OPTIONS
 
 
+# 그 사람 화면의 바탕색으로 고를 수 있는 것 (비워 두면 하늘색)
+BACKGROUNDS = ("sky", "yellow", "pink", "mint", "purple")
+
+
 def load_members(options):
     members, seen = [], set()
     for raw in options.get("members") or []:
@@ -84,6 +88,7 @@ def load_members(options):
                 "notify": str(raw.get("notify") or "").strip(),
                 "character": raw.get("character") if raw.get("character") in ("yellow", "black") else "",
                 "character_name": str(raw.get("character_name") or "").strip()[:20],
+                "background": raw.get("background") if raw.get("background") in BACKGROUNDS else "",
             }
         )
     return members
@@ -193,7 +198,7 @@ def build_state(me):
     scope = None if is_parent else me["id"]
     kids = children() if is_parent else [me]
     state = {
-        "me": {"id": me["id"], "name": me["name"], "role": me["role"]},
+        "me": {"id": me["id"], "name": me["name"], "role": me["role"], "background": me["background"]},
         "version": VERSION,
         "practice": bool(STORE.practice),
         "dev": not ADDON,

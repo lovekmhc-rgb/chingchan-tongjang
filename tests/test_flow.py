@@ -71,8 +71,8 @@ def start(options, data_dir, extra_env=None):
 MEMBERS = [
     {"id": "dad", "name": "아빠", "role": "parent"},
     {"id": "mom", "name": "엄마", "role": "parent"},
-    {"id": "kid1", "name": "첫째", "role": "child", "character": "yellow", "character_name": "나비"},
-    {"id": "kid2", "name": "둘째", "role": "child"},
+    {"id": "kid1", "name": "첫째", "role": "child", "character": "yellow", "character_name": "나비", "background": "yellow"},
+    {"id": "kid2", "name": "둘째", "role": "child", "background": "rainbow"},
 ]
 checks = 0
 
@@ -121,6 +121,9 @@ def test_flow(tmp):
         k1 = kid1.state()["children"][0]
         ok(k1["character"] == "yellow" and k1["character_name"] == "나비", "아이의 캐릭터 고양이와 이름이 내려온다")
         ok(kid2.state()["children"][0]["character"] == "", "캐릭터를 안 정한 아이는 빈 값")
+        ok(kid1.state()["me"]["background"] == "yellow", "아이가 정한 바탕색이 내려온다")
+        ok(kid2.state()["me"]["background"] == "", "모르는 바탕색은 빈 값(하늘색)")
+        ok(dad.state()["me"]["background"] == "", "바탕색을 안 정한 사람은 빈 값(하늘색)")
 
         # 권한
         ok(kid1.call("/api/give", {"child": "kid1", "points": 50, "reason": "내가 나에게"})[0] == 403,
@@ -324,7 +327,7 @@ def test_addon_mode(tmp):
         ok(code == 200 and data["me"]["id"] == "dad" and data["dev"] is False, "로그인 아이디로 아빠를 알아본다")
         code, data = raw_get(base, "/api/state", {"X-Remote-User-Name": "Kid1_Login",
                                                   "X-Remote-User-Display-Name": "첫째"})
-        ok(code == 200 and data["me"] == {"id": "kid1", "name": "첫째", "role": "child"}, "첫째를 알아본다")
+        ok(code == 200 and data["me"] == {"id": "kid1", "name": "첫째", "role": "child", "background": "yellow"}, "첫째를 알아본다")
         ok("members" not in data, "앱 모드에서는 '가족 바꾸기'가 없다")
         code, data = raw_get(base, "/api/state", {"X-Remote-User-Id": "0123ABCD", "X-Remote-User-Name": "junny"})
         ok(code == 200 and data["me"]["id"] == "kid2", "사용자 ID 로 둘째를 알아본다")
