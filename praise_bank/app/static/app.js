@@ -11,6 +11,8 @@ let state = null;          // 서버에서 받은 최신 상태
 let sections = {};         // 화면 조각: 내용이 바뀐 조각만 다시 그린다
 let viewKey = "";          // 누구 화면인지 (바뀌면 전부 새로 그림)
 let reasonsOpen = false;   // "항목 고치기"를 펼쳐 두었는지
+let historyPage = 0;       // 내역의 몇 번째 쪽을 보고 있는지 (0 = 가장 새 것)
+const PAGE_SIZE = 10;      // 내역 한 쪽에 보이는 줄 수
 const form = {             // 입력하던 값은 화면이 다시 그려져도 남도록 따로 보관
   give: { child: null, points: 1, reason: "" },
   ask: { points: 1, reason: "" },
@@ -97,7 +99,7 @@ function section(key, title, signature, build) {
   const sig = JSON.stringify(signature);
   if (sec.sig === sig) return;
   sec.sig = sig;
-  sec.node.replaceChildren(el("h2", {}, title), ...[build()].flat());
+  sec.node.replaceChildren(el("h2", {}, title), ...[build()].flat().filter((n) => n != null && n !== false));
 }
 
 function stepper(target, key, min, max) {
@@ -126,12 +128,24 @@ function reasonButtons(onPick) {
       (r.emoji ? r.emoji + " " : "") + r.label + " +" + r.points)));
 }
 
+// 내역은 한 쪽에 PAGE_SIZE 줄만 보여 주고, 더 있으면 아래 단추로 넘겨 본다.
 function historyList(showChild) {
-  if (!state.history.length) return el("p", { class: "muted" }, "아직 내역이 없어요.");
-  return el("ul", { class: "list" }, state.history.map((h) => el("li", {},
-    signed(h.points),
-    el("span", { class: "what" }, (showChild ? nameOf(h.child) + " · " : "") + h.reason),
-    el("span", { class: "when" }, nameOf(h.actor) + " · " + when(h.created_at)))));
+  const all = state.history;
+  if (!all.length) return el("p", { class: "muted" }, "아직 내역이 없어요.");
+  const pages = Math.ceil(all.length / PAGE_SIZE);
+  historyPage = Math.min(Math.max(historyPage, 0), pages - 1);
+  const go = (delta) => { historyPage += delta; render(); };
+  const rows = all.slice(historyPage * PAGE_SIZE, (historyPage + 1) * PAGE_SIZE);
+  return [
+    el("ul", { class: "list" }, rows.map((h) => el("li", {},
+      signed(h.points),
+      el("span", { class: "what" }, (showChild ? nameOf(h.child) + " · " : "") + h.reason),
+      el("span", { class: "when" }, nameOf(h.actor) + " · " + when(h.created_at))))),
+    pages > 1 && el("div", { class: "pager" },
+      el("button", { type: "button", class: "small", disabled: historyPage === 0, onclick: () => go(-1) }, "◀ 앞으로"),
+      el("span", { class: "muted" }, (historyPage + 1) + " / " + pages),
+      el("button", { type: "button", class: "small", disabled: historyPage === pages - 1, onclick: () => go(1) }, "뒤로 ▶")),
+  ];
 }
 
 // ---------------------------------------------------------------- 엄마 아빠 화면
@@ -200,7 +214,7 @@ function renderParent() {
     }));
   });
 
-  section("history", "내역", state.history, () => historyList(true));
+  section("history", "내역", { rows: state.history, page: historyPage }, () => historyList(true));
 
   // 고치던 항목이 그사이 지워졌으면 고치기를 그만둔다.
   if (form.editReason && !state.reasons.some((r) => r.id === form.editReason.id)) form.editReason = null;
@@ -342,7 +356,7 @@ function renderChild() {
       el("span", { class: "when" }, when(d.decided_at)))));
   });
 
-  section("history", "내역", state.history, () => historyList(false));
+  section("history", "내역", { rows: state.history, page: historyPage }, () => historyList(false));
 }
 
 // ---------------------------------------------------------------- 공통

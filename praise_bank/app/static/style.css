@@ -149,3 +149,6 @@ h1, button.kid { white-space: nowrap; }
 button.move { min-width: 40px; padding: 4px 6px; font-size: 18px; }
 ul.list li.editing { display: block; padding: 10px; border: 3px dashed var(--sky-deep); border-radius: 14px; background: #FFF6CF; }
 ul.list li.editing + li { border-top: 0; }
+
+/* 내역 넘겨 보기 */
+.pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--line); }
