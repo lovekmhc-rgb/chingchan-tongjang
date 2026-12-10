@@ -87,6 +87,17 @@ def load_members(options):
     return members
 
 
+def load_version():
+    """config.yaml 의 version 을 읽는다. (HA 앱에서는 /app, PC 에서는 한 단계 위에 있다)"""
+    for path in (APP_DIR / "config.yaml", APP_DIR.parent / "config.yaml"):
+        if path.exists():
+            found = re.search(r'^version:\s*"?([^"\s]+)"?', path.read_text(encoding="utf-8"), re.M)
+            if found:
+                return found.group(1)
+    return "?"
+
+
+VERSION = load_version()
 OPTIONS = load_options()
 MEMBERS = load_members(OPTIONS)
 BY_ID = {m["id"]: m for m in MEMBERS}
@@ -181,6 +192,7 @@ def build_state(me):
     kids = children() if is_parent else [me]
     state = {
         "me": {"id": me["id"], "name": me["name"], "role": me["role"]},
+        "version": VERSION,
         "practice": bool(STORE.practice),
         "dev": not ADDON,
         "point_value": POINT_VALUE,
@@ -399,7 +411,7 @@ ROUTES = {
 
 def main():
     mode = "HA 앱" if ADDON else "PC 개발"
-    log(f"칭찬통장 시작 — {mode} 모드, 포트 {PORT}, "
+    log(f"칭찬통장 {VERSION} 시작 — {mode} 모드, 포트 {PORT}, "
         f"{'연습 모드' if STORE.practice else '실제 모드'}, 가족 {len(MEMBERS)}명")
     if ADDON:
         missing = [m["name"] for m in MEMBERS if not m["ha_user"]]

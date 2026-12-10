@@ -103,6 +103,9 @@ def test_flow(tmp):
                 ok(res.status == 200 and len(res.read()) > 100, f"화면 파일 {path}")
 
         ok(len(dad.state()["reasons"]) == 3, "처음에는 예시 항목 3개")
+        import re as _re
+        want = _re.search(r'^version:\s*"([^"]+)"', (ROOT / "praise_bank" / "config.yaml").read_text(encoding="utf-8"), _re.M).group(1)
+        ok(dad.state()["version"] == want, f"화면에 내려 주는 버전이 config.yaml 과 같다 ({want})")
         code, data = dad.call("/api/give", {"child": "kid1", "points": 2, "reason": "  숙제를   다 했어요 "})
         ok(code == 200 and bal(data["state"], "kid1")["balance"] == 2, "아빠가 첫째에게 2점")
         ok(data["state"]["history"][0]["reason"] == "숙제를 다 했어요", "이유의 군더더기 공백 정리")

@@ -298,6 +298,7 @@ function render() {
   const key = state.me.id + "/" + state.me.role;
   if (key !== viewKey) { viewKey = key; sections = {}; app.replaceChildren(); }
 
+  document.getElementById("version").textContent = "칭찬통장 " + (state.version || "");
   banner.hidden = !state.practice;
   banner.textContent = "연습 모드 — 진짜 점수가 아니에요";
 

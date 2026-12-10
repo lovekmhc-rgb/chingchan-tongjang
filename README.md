@@ -17,7 +17,7 @@ praise_bank/          ← HA 앱
     messages.py       알림 문구  ← 아이들과 바꿀 곳
     static/           화면 (index.html, style.css, app.js)  ← 아이들과 바꿀 곳
 repository.yaml       HA 앱 저장소 정보
-tests/test_flow.py    자동 점검 (65가지)
+tests/test_flow.py    자동 점검
 ```
 
 ## PC 에서 돌려 보기

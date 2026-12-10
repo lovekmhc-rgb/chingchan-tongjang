@@ -5,5 +5,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
 COPY app /app
+# 화면 아래에 버전을 보여 주기 위해 함께 넣는다.
+COPY config.yaml /app/config.yaml
 
 CMD ["python3", "/app/server.py"]

@@ -121,3 +121,6 @@ details[open] summary { margin-bottom: 10px; }
 
 /* 줄 안에 들어간 묶음(− 숫자 +)은 아래 여백 없이 나란히 */
 .row .row { margin-bottom: 0; }
+
+/* 화면 맨 아래 버전 표시 */
+#version { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 0 20px; }
