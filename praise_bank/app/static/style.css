@@ -1,33 +1,24 @@
-/* 일부러 밋밋하게 둔 기본 모양. 색, 글씨, 그림은 아이들과 함께 정한다. */
+/* 하루와 하준이가 고른 모양: 하늘색 바탕, 노란색 단추, 우리 집 고양이 두 마리 */
+@import url("https://fonts.googleapis.com/css2?family=Jua&display=swap");
 :root {
-  --bg: #f4f4f4;
-  --card: #ffffff;
-  --text: #222222;
-  --muted: #6b6b6b;
-  --line: #d6d6d6;
-  --accent: #3a6ea5;
-  --accent-text: #ffffff;
-  --plus: #1b7a3d;
-  --minus: #b3261e;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161616;
-    --card: #232323;
-    --text: #eeeeee;
-    --muted: #a3a3a3;
-    --line: #3d3d3d;
-    --accent: #7fb0e6;
-    --accent-text: #10202f;
-    --plus: #6fd08c;
-    --minus: #ff8a80;
-  }
+  color-scheme: light;
+  --sky: #CDEBFF;        /* 하늘색 바탕 */
+  --sky-deep: #5BB8F5;   /* 진한 하늘색 */
+  --sun: #FFD23F;        /* 노란색 */
+  --sun-deep: #E6A800;
+  --card: #FFFFFF;
+  --text: #1F2D45;
+  --muted: #51607A;
+  --line: #A9D2EE;
+  --plus: #0F7A52;
+  --minus: #B3261E;
+  --round: "Jua", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
 }
 
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--sky);
   color: var(--text);
   font: 16px/1.5 system-ui, -apple-system, "Malgun Gothic", "Noto Sans KR", sans-serif;
 }
@@ -36,55 +27,62 @@ header {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--card);
+  padding: 10px 16px;
+  background: var(--sky-deep);
+  border-bottom: 4px solid var(--text);
 }
-h1 { margin: 0; font-size: 20px; }
-h2 { margin: 0 0 10px; font-size: 16px; }
-#who { color: var(--muted); font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cats { width: 104px; height: 56px; flex: none; }
+h1 { margin: 0; font: 400 26px/1.1 var(--round); color: var(--text); }
+h2 { margin: 0 0 10px; font: 400 20px/1.2 var(--round); }
+#who { color: var(--text); font: 400 17px/1.2 var(--round); display: flex; align-items: center; gap: 8px; }
 #banner {
   padding: 8px 16px;
-  background: #ffe9a8;
-  color: #4a3b00;
+  background: #FFFFFF;
+  color: var(--text);
+  border-bottom: 3px dashed var(--sky-deep);
   font-size: 14px;
   text-align: center;
 }
-main { max-width: 560px; margin: 0 auto; padding: 12px; }
+main { max-width: 560px; margin: 0 auto; padding: 14px 12px; }
 section {
   background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 3px solid var(--text);
+  border-radius: 18px;
+  box-shadow: 0 4px 0 var(--text);
   padding: 14px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 .muted { color: var(--muted); font-size: 14px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .row:last-child { margin-bottom: 0; }
+.row .row { margin-bottom: 0; }
 .grow { flex: 1 1 160px; min-width: 0; }
 
 button, input, select {
   font: inherit;
   color: inherit;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 3px solid var(--text);
+  border-radius: 12px;
   background: var(--card);
-  padding: 10px 12px;
-  min-height: 44px;           /* 손가락으로 누르기 쉬운 크기 */
+  padding: 9px 12px;
+  min-height: 46px;           /* 손가락으로 누르기 쉬운 크기 */
 }
-button { cursor: pointer; }
+button { cursor: pointer; font-family: var(--round); font-size: 17px; }
 button:disabled { opacity: 0.5; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
-button.selected { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 600; }
-button.small { min-height: 36px; padding: 6px 10px; font-size: 14px; }
-input[type="number"] { width: 84px; text-align: center; }
+button.primary { background: var(--sun); box-shadow: 0 3px 0 var(--text); }
+button.selected { background: var(--sun); }
+button.small { min-height: 40px; padding: 6px 10px; font-size: 15px; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--sky-deep); outline-offset: 2px; }
+input[type="number"] { width: 84px; text-align: center; font-family: var(--round); font-size: 20px; }
 input[type="text"] { width: 100%; }
 
 .balances { display: flex; flex-wrap: wrap; gap: 10px; }
-.balance { flex: 1 1 140px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-.balance .name { font-size: 14px; color: var(--muted); }
-.balance .points { font-size: 32px; font-weight: 700; line-height: 1.2; }
-.balance.big .points { font-size: 52px; }
+.balance { flex: 1 1 140px; border: 3px solid var(--text); border-radius: 14px; padding: 12px; background: #FFF6CF; }
+.balance .name { font: 400 17px/1.2 var(--round); color: var(--text); }
+.balance .points { font: 400 38px/1.15 var(--round); }
+.balance.big { text-align: center; }
+.balance.big .points { font-size: 64px; }
 
 ul.list { list-style: none; margin: 0; padding: 0; }
 ul.list li {
@@ -93,15 +91,15 @@ ul.list li {
   gap: 6px 10px;
   align-items: center;
   padding: 10px 0;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 ul.list li:first-child { border-top: 0; padding-top: 0; }
 ul.list .what { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
 ul.list .when { color: var(--muted); font-size: 13px; }
-.plus { color: var(--plus); font-weight: 700; }
-.minus { color: var(--minus); font-weight: 700; }
+.plus { color: var(--plus); font-family: var(--round); font-size: 18px; }
+.minus { color: var(--minus); font-family: var(--round); font-size: 18px; }
 
-details summary { cursor: pointer; font-weight: 600; }
+details summary { cursor: pointer; font-family: var(--round); font-size: 17px; }
 details[open] summary { margin-bottom: 10px; }
 
 #toast {
@@ -111,16 +109,14 @@ details[open] summary { margin-bottom: 10px; }
   transform: translateX(-50%);
   max-width: 90vw;
   padding: 10px 16px;
-  border-radius: 8px;
-  background: #222;
-  color: #fff;
-  font-size: 15px;
+  border: 3px solid var(--text);
+  border-radius: 14px;
+  background: var(--sun);
+  color: var(--text);
+  font: 400 17px/1.3 var(--round);
   z-index: 10;
 }
-#toast.error { background: #b3261e; }
-
-/* 줄 안에 들어간 묶음(− 숫자 +)은 아래 여백 없이 나란히 */
-.row .row { margin-bottom: 0; }
+#toast.error { background: #FFFFFF; color: var(--minus); border-color: var(--minus); }
 
 /* 화면 맨 아래 버전 표시 */
 #version { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 0 20px; }
