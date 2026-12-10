@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS reasons(
   label  TEXT    NOT NULL,
   points INTEGER NOT NULL,
   emoji  TEXT    NOT NULL DEFAULT '',
-  active INTEGER NOT NULL DEFAULT 1
+  active INTEGER NOT NULL DEFAULT 1,
+  sort   INTEGER NOT NULL DEFAULT 0     -- 화면에 보이는 순서 (작을수록 위)
 );
 """
 
@@ -93,6 +94,10 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        # 예전 버전의 표에는 순서 칸이 없다. 있던 항목은 만든 순서 그대로 둔다.
+        columns = [r["name"] for r in self.db.execute("PRAGMA table_info(reasons)")]
+        if "sort" not in columns:
+            self.db.execute("ALTER TABLE reasons ADD COLUMN sort INTEGER NOT NULL DEFAULT 0")
         with self._tx():
             # 예전 버전이 넣어 둔 항목 이름 끝의 "(예시)" 꼬리표를 뗀다.
             self.db.execute(
@@ -102,6 +107,7 @@ class Store:
                 self.db.executemany(
                     "INSERT INTO reasons(label, points, emoji) VALUES (?,?,?)", SEED_REASONS
                 )
+            self.db.execute("UPDATE reasons SET sort = id WHERE sort = 0")
 
     # -- 내부 도구 ---------------------------------------------------------
     def _tx(self):
@@ -173,7 +179,7 @@ class Store:
         )
 
     def reasons(self):
-        return self._rows("SELECT id, label, points, emoji FROM reasons WHERE active=1 ORDER BY id")
+        return self._rows("SELECT id, label, points, emoji FROM reasons WHERE active=1 ORDER BY sort, id")
 
     # -- 점수 주기 (부모) ----------------------------------------------------
     def give(self, child, points, reason, actor, allow_minus=False):
@@ -260,15 +266,51 @@ class Store:
             return req
 
     # -- 칭찬 항목 (부모) ----------------------------------------------------
-    def add_reason(self, label, points, emoji=""):
+    def _reason_fields(self, label, points, emoji):
         label = _text(label, "항목 이름")
         points = _int(points)
         emoji = _text(emoji, "그림", required=False)[:8]
         if not 1 <= points <= MAX_POINTS:
             raise RuleError(f"점수는 1점부터 {MAX_POINTS}점까지 정할 수 있어요.")
+        return label, points, emoji
+
+    def add_reason(self, label, points, emoji=""):
+        label, points, emoji = self._reason_fields(label, points, emoji)
         with self._tx():
+            last = self.db.execute("SELECT COALESCE(MAX(sort),0) FROM reasons").fetchone()[0]
             self.db.execute(
-                "INSERT INTO reasons(label, points, emoji) VALUES (?,?,?)", (label, points, emoji)
+                "INSERT INTO reasons(label, points, emoji, sort) VALUES (?,?,?,?)",
+                (label, points, emoji, last + 1),
+            )
+
+    def update_reason(self, reason_id, label, points, emoji=""):
+        """항목의 이름·점수·그림을 고친다. 이미 준 점수의 내역은 바뀌지 않는다."""
+        reason_id = _int(reason_id, "번호")
+        label, points, emoji = self._reason_fields(label, points, emoji)
+        with self._tx():
+            cur = self.db.execute(
+                "UPDATE reasons SET label=?, points=?, emoji=? WHERE id=? AND active=1",
+                (label, points, emoji, reason_id),
+            )
+            if cur.rowcount == 0:
+                raise RuleError("그 항목을 찾지 못했어요.")
+
+    def move_reason(self, reason_id, direction):
+        """항목을 한 칸 위(up)나 아래(down)로 옮긴다. 맨 끝에서는 그대로 둔다."""
+        reason_id = _int(reason_id, "번호")
+        if direction not in ("up", "down"):
+            raise RuleError("위나 아래로만 옮길 수 있어요.")
+        with self._tx():
+            ids = [r["id"] for r in self.db.execute(
+                "SELECT id FROM reasons WHERE active=1 ORDER BY sort, id")]
+            if reason_id not in ids:
+                raise RuleError("그 항목을 찾지 못했어요.")
+            here = ids.index(reason_id)
+            there = here - 1 if direction == "up" else here + 1
+            if 0 <= there < len(ids):
+                ids[here], ids[there] = ids[there], ids[here]
+            self.db.executemany(
+                "UPDATE reasons SET sort=? WHERE id=?", [(n, rid) for n, rid in enumerate(ids, 1)]
             )
 
     def delete_reason(self, reason_id):

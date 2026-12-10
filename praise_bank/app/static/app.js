@@ -16,6 +16,7 @@ const form = {             // 입력하던 값은 화면이 다시 그려져도 
   ask: { points: 1, reason: "" },
   exchange: { points: 1 },
   newReason: { label: "", points: 1, emoji: "" },
+  editReason: null,        // 고치는 중인 항목 { id, label, points, emoji }
 };
 
 // ---------------------------------------------------------------- 도구
@@ -201,27 +202,62 @@ function renderParent() {
 
   section("history", "내역", state.history, () => historyList(true));
 
-  section("reasons", "칭찬 항목", state.reasons, () => {
-    const n = form.newReason;
-    const label = el("input", { type: "text", maxLength: 60, placeholder: "새 항목 이름", value: n.label, oninput: () => { n.label = label.value; } });
-    const emoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: n.emoji, style: "width:110px", oninput: () => { n.emoji = emoji.value; } });
-    const points = stepper(n, "points", 1, 100);
-    return el("details", { open: reasonsOpen, ontoggle: (e) => { reasonsOpen = e.currentTarget.open; } },
-      el("summary", {}, "항목 고치기 (" + state.reasons.length + "개)"),
-      el("ul", { class: "list" }, state.reasons.map((r) => el("li", {},
-        el("span", { class: "what" }, (r.emoji ? r.emoji + " " : "") + r.label),
-        el("span", { class: "plus" }, "+" + r.points + "점"),
-        el("button", { type: "button", class: "small", onclick: () => act("api/reasons/delete", { id: r.id }) }, "지우기")))),
-      el("div", { class: "row", style: "margin-top:12px" }, el("div", { class: "grow" }, label), emoji),
-      el("div", { class: "row" }, points,
-        el("button", {
-          type: "button", onclick: async () => {
-            if (await act("api/reasons/add", { label: n.label, points: n.points, emoji: n.emoji }, "항목을 더했어요.")) {
-              n.label = ""; n.emoji = ""; n.points = 1;
-            }
-          },
-        }, "항목 더하기")));
-  });
+  // 고치던 항목이 그사이 지워졌으면 고치기를 그만둔다.
+  if (form.editReason && !state.reasons.some((r) => r.id === form.editReason.id)) form.editReason = null;
+
+  section("reasons", "칭찬 항목",
+    { reasons: state.reasons, editing: form.editReason && form.editReason.id }, () => {
+      const n = form.newReason;
+      const label = el("input", { type: "text", maxLength: 60, placeholder: "새 항목 이름", value: n.label, oninput: () => { n.label = label.value; } });
+      const emoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: n.emoji, style: "width:110px", oninput: () => { n.emoji = emoji.value; } });
+      const points = stepper(n, "points", 1, 100);
+      const last = state.reasons.length - 1;
+
+      // 한 줄: 보통 때는 [▲][▼] 이름 +점수 [고치기][지우기], 고치는 중에는 입력 칸으로 바뀐다.
+      const rowOf = (r, i) => {
+        const e = form.editReason;
+        if (e && e.id === r.id) {
+          const eLabel = el("input", { type: "text", maxLength: 60, placeholder: "항목 이름", value: e.label, oninput: () => { e.label = eLabel.value; } });
+          const eEmoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: e.emoji, style: "width:110px", oninput: () => { e.emoji = eEmoji.value; } });
+          return el("li", { class: "editing" },
+            el("div", { class: "row" }, el("div", { class: "grow" }, eLabel), eEmoji),
+            el("div", { class: "row" }, stepper(e, "points", 1, 100),
+              el("button", {
+                type: "button", class: "primary", onclick: async () => {
+                  if (await act("api/reasons/update", { id: e.id, label: e.label, points: e.points, emoji: e.emoji }, "항목을 고쳤어요.")) {
+                    form.editReason = null; render();
+                  }
+                },
+              }, "저장"),
+              el("button", { type: "button", onclick: () => { form.editReason = null; render(); } }, "그만두기")));
+        }
+        const move = (direction) => act("api/reasons/move", { id: r.id, direction });
+        return el("li", {},
+          el("span", { class: "moves" },
+            el("button", { type: "button", class: "small move", disabled: i === 0, ariaLabel: "위로 올리기", onclick: () => move("up") }, "▲"),
+            el("button", { type: "button", class: "small move", disabled: i === last, ariaLabel: "아래로 내리기", onclick: () => move("down") }, "▼")),
+          el("span", { class: "what" }, (r.emoji ? r.emoji + " " : "") + r.label),
+          el("span", { class: "plus" }, "+" + r.points + "점"),
+          el("button", {
+            type: "button", class: "small",
+            onclick: () => { form.editReason = { id: r.id, label: r.label, points: r.points, emoji: r.emoji || "" }; render(); },
+          }, "고치기"),
+          el("button", { type: "button", class: "small", onclick: () => act("api/reasons/delete", { id: r.id }) }, "지우기"));
+      };
+
+      return el("details", { open: reasonsOpen, ontoggle: (ev) => { reasonsOpen = ev.currentTarget.open; } },
+        el("summary", {}, "항목 고치기 (" + state.reasons.length + "개)"),
+        el("ul", { class: "list" }, state.reasons.map(rowOf)),
+        el("div", { class: "row", style: "margin-top:12px" }, el("div", { class: "grow" }, label), emoji),
+        el("div", { class: "row" }, points,
+          el("button", {
+            type: "button", onclick: async () => {
+              if (await act("api/reasons/add", { label: n.label, points: n.points, emoji: n.emoji }, "항목을 더했어요.")) {
+                n.label = ""; n.emoji = ""; n.points = 1;
+              }
+            },
+          }, "항목 더하기")));
+    });
 
   if (state.practice) {
     section("practice", "연습 모드", 1, () => [

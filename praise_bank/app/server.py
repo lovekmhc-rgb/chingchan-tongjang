@@ -380,6 +380,14 @@ def api_reason_add(me, data):
     STORE.add_reason(data.get("label"), data.get("points"), data.get("emoji"))
 
 
+def api_reason_update(me, data):
+    STORE.update_reason(data.get("id"), data.get("label"), data.get("points"), data.get("emoji"))
+
+
+def api_reason_move(me, data):
+    STORE.move_reason(data.get("id"), data.get("direction"))
+
+
 def api_reason_delete(me, data):
     STORE.delete_reason(data.get("id"))
 
@@ -406,6 +414,8 @@ ROUTES = {
     "/api/give": ("parent", api_give),
     "/api/decide": ("parent", api_decide),
     "/api/reasons/add": ("parent", api_reason_add),
+    "/api/reasons/update": ("parent", api_reason_update),
+    "/api/reasons/move": ("parent", api_reason_move),
     "/api/reasons/delete": ("parent", api_reason_delete),
     "/api/practice/clear": ("parent", api_practice_clear),
     "/api/request": ("child", api_request),

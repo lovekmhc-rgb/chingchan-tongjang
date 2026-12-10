@@ -143,3 +143,9 @@ button.reason { border-width: 2px; border-radius: 10px; background: #FFFFFF; }
 .balance.big .name { justify-content: center; }
 button.kid { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 h1, button.kid { white-space: nowrap; }
+
+/* 칭찬 항목 고치기: 순서 옮기는 단추와 고치는 중인 줄 */
+.moves { display: inline-flex; gap: 4px; }
+button.move { min-width: 40px; padding: 4px 6px; font-size: 18px; }
+ul.list li.editing { display: block; padding: 10px; border: 3px dashed var(--sky-deep); border-radius: 14px; background: #FFF6CF; }
+ul.list li.editing + li { border-top: 0; }

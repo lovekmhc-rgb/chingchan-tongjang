@@ -186,6 +186,54 @@ def test_flow(tmp):
         code, data = dad.call("/api/reasons/delete", {"id": rid})
         ok(code == 200 and all(r["id"] != rid for r in data["state"]["reasons"]), "항목 지우기")
         ok(len(kid1.state()["reasons"]) == 3, "아이 화면에도 바뀐 항목이 보인다")
+
+        # 항목 이름·점수 고치기
+        rs = dad.state()["reasons"]
+        first, second, third = rs[0]["id"], rs[1]["id"], rs[2]["id"]
+        code, data = dad.call("/api/reasons/update", {"id": first, "label": " 숙제  다 하기 ", "points": 3, "emoji": "📚"})
+        r0 = data["state"]["reasons"][0]
+        ok(code == 200 and (r0["id"], r0["label"], r0["points"], r0["emoji"]) == (first, "숙제 다 하기", 3, "📚"),
+           "항목 이름과 점수를 고친다 (자리는 그대로)")
+        ok(len(data["state"]["reasons"]) == 3, "고쳐도 항목 수는 그대로")
+        ok(any(h["reason"] == "숙제를 다 했어요" and h["points"] == 2 for h in dad.state()["history"]),
+           "항목을 고쳐도 이미 준 점수 내역은 그대로")
+        for body, why in [
+            ({"id": first, "label": "  ", "points": 1}, "빈 이름"),
+            ({"id": first, "label": "x", "points": 0}, "0점"),
+            ({"id": first, "label": "x", "points": 101}, "101점"),
+            ({"id": first, "label": "x", "points": "2"}, "글자로 된 점수"),
+            ({"id": rid, "label": "x", "points": 1}, "지운 항목"),
+            ({"id": 9999, "label": "x", "points": 1}, "없는 항목"),
+            ({"id": "1", "label": "x", "points": 1}, "글자로 된 번호"),
+        ]:
+            ok(dad.call("/api/reasons/update", body)[0] == 400, f"잘못된 고치기 거절: {why}")
+        ok(dad.state()["reasons"][0]["label"] == "숙제 다 하기", "거절된 고치기는 아무것도 바꾸지 않는다")
+        ok(kid1.call("/api/reasons/update", {"id": first, "label": "숨쉬기", "points": 100})[0] == 403,
+           "아이는 항목을 못 고친다 (고치기)")
+
+        # 순서 바꾸기
+        order = lambda who: [r["id"] for r in who.state()["reasons"]]
+        code, data = dad.call("/api/reasons/move", {"id": third, "direction": "up"})
+        ok(code == 200 and [r["id"] for r in data["state"]["reasons"]] == [first, third, second], "항목을 한 칸 위로")
+        dad.call("/api/reasons/move", {"id": first, "direction": "down"})
+        ok(order(dad) == [third, first, second], "항목을 한 칸 아래로")
+        ok(dad.call("/api/reasons/move", {"id": third, "direction": "up"})[0] == 200 and order(dad) == [third, first, second],
+           "맨 위에서 위로 누르면 그대로")
+        ok(dad.call("/api/reasons/move", {"id": second, "direction": "down"})[0] == 200 and order(dad) == [third, first, second],
+           "맨 아래에서 아래로 누르면 그대로")
+        ok(order(kid1) == [third, first, second], "아이 화면에도 바뀐 순서로 보인다")
+        for body, why in [
+            ({"id": first, "direction": "left"}, "이상한 방향"),
+            ({"id": first}, "방향 없음"),
+            ({"id": rid, "direction": "up"}, "지운 항목"),
+            ({"id": 9999, "direction": "up"}, "없는 항목"),
+        ]:
+            ok(dad.call("/api/reasons/move", body)[0] == 400, f"잘못된 옮기기 거절: {why}")
+        ok(kid1.call("/api/reasons/move", {"id": first, "direction": "up"})[0] == 403, "아이는 순서를 못 바꾼다")
+        dad.call("/api/reasons/add", {"label": "새 항목", "points": 1})
+        ok(dad.state()["reasons"][-1]["label"] == "새 항목" and order(dad)[:3] == [third, first, second],
+           "새 항목은 맨 아래에 붙고 순서는 그대로")
+        dad.call("/api/reasons/delete", {"id": dad.state()["reasons"][-1]["id"]})
         ok(dad.call("/api/practice/clear", {})[0] == 400, "실제 모드에서는 기록을 지울 수 없다")
 
         # HA 로 나간 것 (개발 모드에서는 outbox 에 적힌다)
@@ -327,6 +375,29 @@ def test_label_cleanup(tmp):
     ok(labels == ["아침에 잘 일어남", "숙제", "엄마 아빠 돕기", "방 정리"], "꼬리표만 떼고 나머지 항목은 그대로 둔다")
 
 
+def test_old_database(tmp):
+    print("[6] 순서 칸이 없던 예전 저장 파일")
+    import sqlite3
+    sys.path.insert(0, str(ROOT / "praise_bank" / "app"))
+    from store import Store
+    path = str(Path(tmp) / "old.db")
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE reasons(id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL, "
+               "points INTEGER NOT NULL, emoji TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1)")
+    db.executemany("INSERT INTO reasons(label, points, active) VALUES (?,?,?)",
+                   [("가", 1, 1), ("나", 2, 0), ("다", 3, 1), ("라", 4, 1)])
+    db.commit(); db.close()
+    store = Store(path)
+    labels = lambda: [r["label"] for r in store.reasons()]
+    ok(labels() == ["가", "다", "라"], "예전 항목은 만든 순서 그대로 보인다")
+    last = store.reasons()[-1]["id"]
+    store.move_reason(last, "up"); store.move_reason(last, "up")
+    ok(labels() == ["라", "가", "다"], "예전 파일에서도 순서를 바꿀 수 있다")
+    store.add_reason("마", 5)
+    store.db.close()
+    ok([r["label"] for r in Store(path).reasons()] == ["라", "가", "다", "마"], "다시 켜도 바꾼 순서가 남는다")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_flow(tmp)
@@ -334,4 +405,6 @@ if __name__ == "__main__":
         test_addon_mode(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_label_cleanup(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_old_database(tmp)
     print(f"\n모두 통과 ({checks}개)")
