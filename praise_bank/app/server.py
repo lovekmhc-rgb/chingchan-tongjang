@@ -8,6 +8,7 @@
            화면 위쪽에서 가족을 골라 바꿔 가며 써 볼 수 있다.
 """
 import json
+from urllib.parse import parse_qs, urlsplit
 import os
 import re
 import sys
@@ -319,6 +320,18 @@ class Handler(BaseHTTPRequestHandler):
             me = self._me()
             if me is None:
                 return self._unregistered()
+            # 엄마 아빠는 ?as=<아이 id> 로 그 아이의 화면을 그대로 볼 수 있다 (보기만).
+            view_as = parse_qs(urlsplit(self.path).query).get("as", [""])[0]
+            if view_as:
+                child = BY_ID.get(view_as)
+                if me["role"] != "parent":
+                    return self._json(403, {"error": "엄마 아빠만 볼 수 있어요."})
+                if child is None or child["role"] != "child":
+                    return self._json(400, {"error": "그런 아이가 없어요."})
+                state = build_state(child)
+                state["view_only"] = True
+                state["viewer"] = {"id": me["id"], "name": me["name"]}
+                return self._json(200, state)
             return self._json(200, build_state(me))
         if path == "/api/dev/outbox" and not ADDON:
             return self._json(200, HOME.outbox)

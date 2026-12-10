@@ -158,3 +158,10 @@ body[data-bg="yellow"] { --page: #FFF3B8; }
 body[data-bg="pink"]   { --page: #FFE1EC; }
 body[data-bg="mint"]   { --page: #D8F5E3; }
 body[data-bg="purple"] { --page: #E9E1FF; }
+
+/* 엄마 아빠 화면: 아이 카드를 누르면 아이 화면을 본다 */
+.balance.tap { cursor: pointer; box-shadow: 0 3px 0 var(--text); }
+.balance.tap:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--text); }
+.balance.tap:focus-visible { outline: 3px solid var(--sky-deep); outline-offset: 2px; }
+.hint { margin: 8px 0 0; }
+#sec-viewing { background: #FFF6CF; border-style: dashed; }

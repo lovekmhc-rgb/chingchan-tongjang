@@ -125,6 +125,18 @@ def test_flow(tmp):
         ok(kid2.state()["me"]["background"] == "", "모르는 바탕색은 빈 값(하늘색)")
         ok(dad.state()["me"]["background"] == "", "바탕색을 안 정한 사람은 빈 값(하늘색)")
 
+        # 엄마 아빠가 아이 화면 보기
+        code, v = dad.call("/api/state?as=kid1")
+        ok(code == 200 and v["me"]["id"] == "kid1" and v["me"]["role"] == "child" and v["view_only"] is True
+           and v["viewer"]["id"] == "dad", "아빠가 첫째 화면을 본다")
+        ok(v["me"]["background"] == "yellow" and [c["id"] for c in v["children"]] == ["kid1"]
+           and all(h["child"] == "kid1" for h in v["history"]) and "decisions" in v,
+           "아이 화면에는 그 아이 것만, 아이가 고른 바탕색으로")
+        ok("view_only" not in dad.state() and dad.state()["me"]["id"] == "dad", "그냥 열면 내 화면 그대로")
+        ok(dad.call("/api/state?as=mom")[0] == 400 and dad.call("/api/state?as=nobody")[0] == 400,
+           "아이가 아닌 사람의 화면은 볼 수 없다")
+        ok(kid1.call("/api/state?as=kid2")[0] == 403, "아이는 다른 아이 화면을 볼 수 없다")
+
         # 권한
         ok(kid1.call("/api/give", {"child": "kid1", "points": 50, "reason": "내가 나에게"})[0] == 403,
            "아이는 점수를 줄 수 없다")

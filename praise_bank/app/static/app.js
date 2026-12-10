@@ -11,6 +11,7 @@ let state = null;          // 서버에서 받은 최신 상태
 let sections = {};         // 화면 조각: 내용이 바뀐 조각만 다시 그린다
 let viewKey = "";          // 누구 화면인지 (바뀌면 전부 새로 그림)
 let reasonsOpen = false;   // "항목 고치기"를 펼쳐 두었는지
+let viewAs = null;         // 엄마 아빠가 보고 있는 아이 화면 (아이 id). 없으면 내 화면
 let historyPage = 0;       // 내역의 몇 번째 쪽을 보고 있는지 (0 = 가장 새 것)
 const PAGE_SIZE = 10;      // 내역 한 쪽에 보이는 줄 수
 const form = {             // 입력하던 값은 화면이 다시 그려져도 남도록 따로 보관
@@ -149,10 +150,18 @@ function renderParent() {
   if (!kids.some((k) => k.id === form.give.child)) form.give.child = kids.length === 1 ? kids[0].id : null;
 
   section("balances", "아이들 점수", kids, () =>
-    el("div", { class: "balances" }, kids.map((k) => el("div", { class: "balance" },
-      el("div", { class: "name" }, cat(k.character, 44), k.name),
-      el("div", { class: "points" }, k.balance + "점"),
-      el("div", { class: "muted" }, won(k.balance) + (k.reserved ? " · 환전 대기 " + k.reserved + "점" : ""))))));
+    [el("div", { class: "balances" }, kids.map((k) => {
+      const open = () => { viewAs = k.id; historyPage = 0; refresh(); window.scrollTo(0, 0); };
+      // 카드를 누르면 그 아이의 화면을 본다.
+      return el("div", {
+        class: "balance tap", role: "button", tabIndex: 0, ariaLabel: k.name + " 화면 보기",
+        onclick: open, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } },
+      },
+        el("div", { class: "name" }, cat(k.character, 44), k.name),
+        el("div", { class: "points" }, k.balance + "점"),
+        el("div", { class: "muted" }, won(k.balance) + (k.reserved ? " · 환전 대기 " + k.reserved + "점" : "")));
+    })),
+    el("p", { class: "muted hint" }, "카드를 누르면 아이 화면을 볼 수 있어요.")]);
 
   section("give", "점수 주기",
     { kids: kids.map((k) => [k.id, k.name]), reasons: state.reasons, minus: state.allow_minus }, () => {
@@ -356,7 +365,7 @@ function renderChild() {
 
 // ---------------------------------------------------------------- 공통
 function render() {
-  const key = state.me.id + "/" + state.me.role;
+  const key = state.me.id + "/" + state.me.role + (state.view_only ? "/view" : "");
   if (key !== viewKey) { viewKey = key; sections = {}; app.replaceChildren(); }
 
   document.getElementById("version").textContent = "칭찬통장 " + (state.version || "");
@@ -372,13 +381,26 @@ function render() {
       // PC 에서 개발할 때만 보이는 "가족 바꾸기"
       const select = el("select", {
         ariaLabel: "가족 바꾸기",
-        onchange: async () => { await api("api/dev/login", { id: select.value }); await refresh(); },
+        onchange: async () => { viewAs = null; await api("api/dev/login", { id: select.value }); await refresh(); },
       }, state.members.map((m) => el("option", { value: m.id, selected: m.id === state.me.id }, m.name)));
       who.replaceChildren(select);
     }
   }
 
+  if (state.view_only) {
+    section("viewing", state.me.name + " 화면 보는 중", state.me.id, () => [
+      el("p", { class: "muted" }, state.me.name + "의 폰에 보이는 화면이에요. 여기서는 보기만 할 수 있어요."),
+      el("button", {
+        type: "button", class: "primary keep",
+        onclick: () => { viewAs = null; historyPage = 0; refresh(); window.scrollTo(0, 0); },
+      }, "◀ 내 화면으로 돌아가기"),
+    ]);
+  }
   if (state.me.role === "parent") renderParent(); else renderChild();
+  if (state.view_only) {
+    // 보기만: 돌아가기와 내역 넘기기 말고는 누를 수 없게 한다.
+    app.querySelectorAll("button:not(.keep), input").forEach((n) => { if (!n.closest(".pager")) n.disabled = true; });
+  }
 }
 
 function showUnregistered(info) {
@@ -405,7 +427,7 @@ function showUnregistered(info) {
 
 async function refresh() {
   try {
-    state = await api("api/state");
+    state = await api("api/state" + (viewAs ? "?as=" + encodeURIComponent(viewAs) : ""));
     render();
   } catch (err) {
     if (err.data && err.data.error === "unregistered") showUnregistered(err.data);
