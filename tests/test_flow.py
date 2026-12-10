@@ -103,6 +103,7 @@ def test_flow(tmp):
                 ok(res.status == 200 and len(res.read()) > 100, f"화면 파일 {path}")
 
         ok(len(dad.state()["reasons"]) == 3, "처음에는 예시 항목 3개")
+        ok(all("예시" not in r["label"] for r in dad.state()["reasons"]), "항목 이름에 (예시) 꼬리표가 없다")
         import re as _re
         want = _re.search(r'^version:\s*"([^"]+)"', (ROOT / "praise_bank" / "config.yaml").read_text(encoding="utf-8"), _re.M).group(1)
         ok(dad.state()["version"] == want, f"화면에 내려 주는 버전이 config.yaml 과 같다 ({want})")
@@ -311,9 +312,26 @@ def _post_as(base, path, body, username):
         return err.code, json.loads(err.read())
 
 
+def test_label_cleanup(tmp):
+    print("[5] 예전 항목 이름의 (예시) 꼬리표 떼기")
+    import sqlite3
+    sys.path.insert(0, str(ROOT / "praise_bank" / "app"))
+    from store import Store
+    path = str(Path(tmp) / "old.db")
+    Store(path).db.close()
+    db = sqlite3.connect(path)
+    db.execute("UPDATE reasons SET label = label || ' (예시)'")
+    db.execute("INSERT INTO reasons(label, points) VALUES ('방 정리', 2)")
+    db.commit(); db.close()
+    labels = [r["label"] for r in Store(path).reasons()]
+    ok(labels == ["아침에 잘 일어남", "숙제", "엄마 아빠 돕기", "방 정리"], "꼬리표만 떼고 나머지 항목은 그대로 둔다")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_flow(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_addon_mode(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_label_cleanup(tmp)
     print(f"\n모두 통과 ({checks}개)")

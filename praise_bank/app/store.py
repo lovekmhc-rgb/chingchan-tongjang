@@ -48,9 +48,9 @@ CREATE TABLE IF NOT EXISTS reasons(
 
 # 처음 한 번만 들어가는 예시. 진짜 항목은 가족회의에서 정해 화면에서 바꾼다.
 SEED_REASONS = [
-    ("아침에 잘 일어남 (예시)", 1, ""),
-    ("숙제 (예시)", 1, ""),
-    ("엄마 아빠 돕기 (예시)", 1, ""),
+    ("아침에 잘 일어남", 1, ""),
+    ("숙제", 1, ""),
+    ("엄마 아빠 돕기", 1, ""),
 ]
 
 MAX_POINTS = 100      # 한 번에 주거나 요청할 수 있는 최대 점수
@@ -94,6 +94,10 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         with self._tx():
+            # 예전 버전이 넣어 둔 항목 이름 끝의 "(예시)" 꼬리표를 뗀다.
+            self.db.execute(
+                "UPDATE reasons SET label = TRIM(REPLACE(label, '(예시)', '')) WHERE label LIKE '%(예시)%'"
+            )
             if self.db.execute("SELECT COUNT(*) FROM reasons").fetchone()[0] == 0:
                 self.db.executemany(
                     "INSERT INTO reasons(label, points, emoji) VALUES (?,?,?)", SEED_REASONS
