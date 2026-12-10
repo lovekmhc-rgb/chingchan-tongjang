@@ -69,7 +69,7 @@ def start(options, data_dir, extra_env=None):
 
 
 MEMBERS = [
-    {"id": "dad", "name": "아빠", "role": "parent"},
+    {"id": "dad", "name": "아빠", "role": "parent", "notify": "notify.mobile_app_dad_phone"},
     {"id": "mom", "name": "엄마", "role": "parent"},
     {"id": "kid1", "name": "첫째", "role": "child", "character": "yellow", "character_name": "나비", "background": "yellow"},
     {"id": "kid2", "name": "둘째", "role": "child", "background": "rainbow"},
@@ -253,6 +253,13 @@ def test_flow(tmp):
 
         # HA 로 나간 것 (개발 모드에서는 outbox 에 적힌다)
         _, out = dad.call("/api/dev/outbox")
+        pushes = [o["payload"] for o in out if o["path"] == "/services/notify/mobile_app_dad_phone"]
+        ok(len(pushes) == 4 and pushes[0]["title"] == "첫째: 점수 주세요!" and "동생 책 읽어 줌" in pushes[0]["message"],
+           "아이가 보내면 아빠 폰으로 알림이 나간다 (요청 2번, 돈 바꾸기 2번)")
+        ok(all(p["data"] == {"clickAction": "/praise_bank", "url": "/praise_bank"} for p in pushes),
+           "알림을 누르면 칭찬통장이 열리도록 주소가 붙는다")
+        ok(not any(o["path"].startswith("/services/notify/") and "dad_phone" not in o["path"] for o in out),
+           "알림 이름을 안 적은 사람에게는 보내지 않는다")
         events = [o["payload"] for o in out if o["path"] == "/events/praise_bank"]
         ok([e["action"] for e in events] == [
             "give", "give", "give", "request", "request", "request_approved", "request_rejected",

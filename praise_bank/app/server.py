@@ -8,6 +8,8 @@
            화면 위쪽에서 가족을 골라 바꿔 가며 써 볼 수 있다.
 """
 import json
+import socket
+import urllib.request
 from urllib.parse import parse_qs, urlsplit
 import os
 import re
@@ -113,7 +115,28 @@ POINT_VALUE = int(OPTIONS.get("point_value") or 100)
 ALLOW_MINUS = bool(OPTIONS.get("allow_minus"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STORE = Store(str(DATA_DIR / "praise_bank.db"), practice=bool(OPTIONS.get("practice_mode")))
-HOME = HA(TOKEN, log)
+
+
+def panel_url():
+    """HA 안에서 칭찬통장이 열리는 주소(/<앱 이름표>). 알림을 누르면 여기로 간다."""
+    slug = ""
+    if ADDON:
+        try:
+            req = urllib.request.Request("http://supervisor/addons/self/info",
+                                         headers={"Authorization": f"Bearer {TOKEN}"})
+            with urllib.request.urlopen(req, timeout=5) as res:
+                slug = json.loads(res.read())["data"]["slug"]
+        except Exception as err:
+            # 물어보지 못하면 컴퓨터 이름(이름표의 _ 가 - 로 바뀐 것)으로 짐작한다.
+            slug = socket.gethostname().replace("-", "_")
+            log(f"[알림] 앱 이름표를 물어보지 못해 '{slug}' 로 짐작합니다: {err!r}")
+    else:
+        slug = "praise_bank"
+    return "/" + slug if re.fullmatch(r"[a-z0-9_]+", slug) else ""
+
+
+HOME = HA(TOKEN, log, panel_url())
+log(f"[알림] 알림을 누르면 열리는 주소: {HOME.open_url or '(없음)'}")
 
 
 def children():

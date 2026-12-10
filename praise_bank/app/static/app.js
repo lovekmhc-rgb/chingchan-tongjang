@@ -118,7 +118,7 @@ function stepper(target, key, min, max) {
 }
 
 function reasonButtons(onPick) {
-  if (!state.reasons.length) return el("p", { class: "muted" }, "아직 칭찬 항목이 없어요.");
+  if (!state.reasons.length) return el("p", { class: "muted" }, "아직 칭찬 단추가 없어요.");
   return el("div", { class: "row" }, state.reasons.map((r) =>
     el("button", { type: "button", class: "small reason", onclick: () => onPick(r) },
       (r.emoji ? r.emoji + " " : "") + r.label + " +" + r.points)));
@@ -127,7 +127,7 @@ function reasonButtons(onPick) {
 // 내역은 한 쪽에 PAGE_SIZE 줄만 보여 주고, 더 있으면 아래 단추로 넘겨 본다.
 function historyList(showChild) {
   const all = state.history;
-  if (!all.length) return el("p", { class: "muted" }, "아직 내역이 없어요.");
+  if (!all.length) return el("p", { class: "muted" }, "아직 적힌 게 없어요.");
   const pages = Math.ceil(all.length / PAGE_SIZE);
   historyPage = Math.min(Math.max(historyPage, 0), pages - 1);
   const go = (delta) => { historyPage += delta; render(); };
@@ -159,7 +159,7 @@ function renderParent() {
       },
         el("div", { class: "name" }, cat(k.character, 44), k.name),
         el("div", { class: "points" }, k.balance + "점"),
-        el("div", { class: "muted" }, won(k.balance) + (k.reserved ? " · 환전 대기 " + k.reserved + "점" : "")));
+        el("div", { class: "muted" }, won(k.balance) + (k.reserved ? " · 돈으로 바꾸는 중 " + k.reserved + "점" : "")));
     })),
     el("p", { class: "muted hint" }, "카드를 누르면 아이 화면을 볼 수 있어요.")]);
 
@@ -199,34 +199,34 @@ function renderParent() {
       ];
     });
 
-  section("pending", "기다리는 요청", state.pending, () => {
-    if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 요청이 없어요.");
+  section("pending", "아이들이 기다려요", state.pending, () => {
+    if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 게 없어요.");
     return el("ul", { class: "list" }, state.pending.map((p) => {
       const isExchange = p.kind === "exchange";
       return el("li", {},
         el("span", { class: "what" }, nameOf(p.child) + " · " +
-          (isExchange ? "환전 " + p.points + "점 → " + won(p.points) : p.reason + " · " + p.points + "점")),
+          (isExchange ? "돈으로 바꾸기 " + p.points + "점 → " + won(p.points) : p.reason + " · " + p.points + "점")),
         el("span", { class: "when" }, when(p.created_at)),
         el("button", {
           type: "button", class: "small primary",
-          onclick: () => act("api/decide", { id: p.id, approve: true }, isExchange ? "환전 완료로 처리했어요." : "승인했어요."),
-        }, isExchange ? "돈 줬어요" : "승인"),
+          onclick: () => act("api/decide", { id: p.id, approve: true }, isExchange ? "돈을 줬다고 적었어요." : "좋아요를 보냈어요."),
+        }, isExchange ? "돈 줬어요" : "좋아요"),
         el("button", {
           type: "button", class: "small",
-          onclick: () => act("api/decide", { id: p.id, approve: false }, "거절했어요."),
-        }, "거절"));
+          onclick: () => act("api/decide", { id: p.id, approve: false }, "다음에 하기로 했어요."),
+        }, "다음에"));
     }));
   });
 
-  section("history", "내역", { rows: state.history, page: historyPage }, () => historyList(true));
+  section("history", "점수 일기", { rows: state.history, page: historyPage }, () => historyList(true));
 
   // 고치던 항목이 그사이 지워졌으면 고치기를 그만둔다.
   if (form.editReason && !state.reasons.some((r) => r.id === form.editReason.id)) form.editReason = null;
 
-  section("reasons", "칭찬 항목",
+  section("reasons", "칭찬 단추",
     { reasons: state.reasons, editing: form.editReason && form.editReason.id }, () => {
       const n = form.newReason;
-      const label = el("input", { type: "text", maxLength: 60, placeholder: "새 항목 이름", value: n.label, oninput: () => { n.label = label.value; } });
+      const label = el("input", { type: "text", maxLength: 60, placeholder: "새 단추 이름", value: n.label, oninput: () => { n.label = label.value; } });
       const emoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: n.emoji, style: "width:110px", oninput: () => { n.emoji = emoji.value; } });
       const points = stepper(n, "points", 1, 100);
       const last = state.reasons.length - 1;
@@ -235,14 +235,14 @@ function renderParent() {
       const rowOf = (r, i) => {
         const e = form.editReason;
         if (e && e.id === r.id) {
-          const eLabel = el("input", { type: "text", maxLength: 60, placeholder: "항목 이름", value: e.label, oninput: () => { e.label = eLabel.value; } });
+          const eLabel = el("input", { type: "text", maxLength: 60, placeholder: "단추 이름", value: e.label, oninput: () => { e.label = eLabel.value; } });
           const eEmoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: e.emoji, style: "width:110px", oninput: () => { e.emoji = eEmoji.value; } });
           return el("li", { class: "editing" },
             el("div", { class: "row" }, el("div", { class: "grow" }, eLabel), eEmoji),
             el("div", { class: "row" }, stepper(e, "points", 1, 100),
               el("button", {
                 type: "button", class: "primary", onclick: async () => {
-                  if (await act("api/reasons/update", { id: e.id, label: e.label, points: e.points, emoji: e.emoji }, "항목을 고쳤어요.")) {
+                  if (await act("api/reasons/update", { id: e.id, label: e.label, points: e.points, emoji: e.emoji }, "단추를 고쳤어요.")) {
                     form.editReason = null; render();
                   }
                 },
@@ -264,17 +264,17 @@ function renderParent() {
       };
 
       return el("details", { open: reasonsOpen, ontoggle: (ev) => { reasonsOpen = ev.currentTarget.open; } },
-        el("summary", {}, "항목 고치기 (" + state.reasons.length + "개)"),
+        el("summary", {}, "단추 고치기 (" + state.reasons.length + "개)"),
         el("ul", { class: "list" }, state.reasons.map(rowOf)),
         el("div", { class: "row", style: "margin-top:12px" }, el("div", { class: "grow" }, label), emoji),
         el("div", { class: "row" }, points,
           el("button", {
             type: "button", onclick: async () => {
-              if (await act("api/reasons/add", { label: n.label, points: n.points, emoji: n.emoji }, "항목을 더했어요.")) {
+              if (await act("api/reasons/add", { label: n.label, points: n.points, emoji: n.emoji }, "단추를 더했어요.")) {
                 n.label = ""; n.emoji = ""; n.points = 1;
               }
             },
-          }, "항목 더하기")));
+          }, "단추 더하기")));
     });
 
   if (state.practice) {
@@ -302,9 +302,9 @@ function renderChild() {
       el("div", { class: "name" }, me.name),
       el("div", { class: "points" }, me.balance + "점"),
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
-        (me.reserved ? " · 환전 기다리는 중 " + me.reserved + "점" : ""))));
+        (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
-  section("ask", "점수 요청하기", { reasons: state.reasons }, () => {
+  section("ask", "점수 주세요!", { reasons: state.reasons }, () => {
     const a = form.ask;
     const reasonInput = el("input", {
       type: "text", maxLength: 60, placeholder: "어떤 일을 했나요?", value: a.reason,
@@ -317,12 +317,12 @@ function renderChild() {
       el("div", { class: "row" }, points,
         el("button", {
           type: "button", class: "primary", onclick: async () => {
-            if (await act("api/request", { kind: "points", points: a.points, reason: a.reason }, "요청을 보냈어요.")) {
+            if (await act("api/request", { kind: "points", points: a.points, reason: a.reason }, "엄마 아빠에게 보냈어요!")) {
               reasonInput.value = a.reason = "";
               points.setValue(1);
             }
           },
-        }, "요청 보내기")),
+        }, "엄마 아빠에게 보내기")),
     ];
   });
 
@@ -336,31 +336,31 @@ function renderChild() {
       el("div", { class: "row" }, points,
         el("button", {
           type: "button", class: "primary",
-          onclick: () => act("api/request", { kind: "exchange", points: x.points }, x.points + "점 환전을 신청했어요."),
-        }, "환전 신청")),
+          onclick: () => act("api/request", { kind: "exchange", points: x.points }, x.points + "점을 돈으로 바꿔 달라고 했어요!"),
+        }, "돈으로 바꿔 주세요")),
     ];
   });
 
-  section("pending", "답을 기다리는 요청", state.pending, () => {
-    if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 요청이 없어요.");
+  section("pending", "엄마 아빠 답 기다리는 중", state.pending, () => {
+    if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 게 없어요.");
     return el("ul", { class: "list" }, state.pending.map((p) => el("li", {},
       el("span", { class: "what" }, p.kind === "exchange"
-        ? "환전 " + p.points + "점 → " + won(p.points) : p.reason + " · " + p.points + "점"),
+        ? "돈으로 바꾸기 " + p.points + "점 → " + won(p.points) : p.reason + " · " + p.points + "점"),
       el("span", { class: "when" }, when(p.created_at)),
-      el("button", { type: "button", class: "small", onclick: () => act("api/cancel", { id: p.id }, "취소했어요.") }, "취소"))));
+      el("button", { type: "button", class: "small", onclick: () => act("api/cancel", { id: p.id }, "보낸 걸 지웠어요.") }, "안 보낼래요"))));
   });
 
   section("decisions", "받은 답", state.decisions || [], () => {
     const list = state.decisions || [];
     if (!list.length) return el("p", { class: "muted" }, "아직 받은 답이 없어요.");
     return el("ul", { class: "list" }, list.map((d) => el("li", {},
-      el("span", { class: d.status === "approved" ? "plus" : "minus" }, d.status === "approved" ? "승인" : "거절"),
-      el("span", { class: "what" }, (d.kind === "exchange" ? "환전 " + d.points + "점" : d.reason + " · " + d.points + "점") +
+      el("span", { class: d.status === "approved" ? "plus" : "minus" }, d.status === "approved" ? "좋아요!" : "다음에"),
+      el("span", { class: "what" }, (d.kind === "exchange" ? "돈으로 바꾸기 " + d.points + "점" : d.reason + " · " + d.points + "점") +
         (d.note ? " — " + d.note : "")),
       el("span", { class: "when" }, when(d.decided_at)))));
   });
 
-  section("history", "내역", { rows: state.history, page: historyPage }, () => historyList(false));
+  section("history", "점수 일기", { rows: state.history, page: historyPage }, () => historyList(false));
 }
 
 // ---------------------------------------------------------------- 공통

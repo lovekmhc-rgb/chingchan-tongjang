@@ -24,32 +24,32 @@ MESSAGES = {
     },
     "request": {
         "to": "parents",
-        "title": "{child}의 점수 요청",
+        "title": "{child}: 점수 주세요!",
         "body": "{reason} · {points}점",
     },
     "request_approved": {
         "to": "child",
-        "title": "요청 승인 +{points}점",
+        "title": "좋아요! +{points}점",
         "body": "{reason} (지금 {balance}점)",
     },
     "request_rejected": {
         "to": "child",
-        "title": "요청이 거절됐어요",
+        "title": "이번에는 다음에",
         "body": "{reason} {note}",
     },
     "exchange_request": {
         "to": "parents",
-        "title": "{child}의 환전 신청",
+        "title": "{child}: 돈으로 바꿔 주세요",
         "body": "{points}점 → {won}원",
     },
     "exchange_approved": {
         "to": "child",
-        "title": "환전 완료",
+        "title": "돈으로 바꿨어요",
         "body": "{points}점 → {won}원 (남은 점수 {balance}점)",
     },
     "exchange_rejected": {
         "to": "child",
-        "title": "환전 신청이 거절됐어요",
+        "title": "돈으로 바꾸기는 다음에",
         "body": "{points}점 {note}",
     },
 }

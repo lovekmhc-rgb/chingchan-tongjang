@@ -103,6 +103,8 @@ class Store:
             self.db.execute(
                 "UPDATE reasons SET label = TRIM(REPLACE(label, '(예시)', '')) WHERE label LIKE '%(예시)%'"
             )
+            # 예전에는 돈으로 바꾼 줄에 "환전"이라고 적었다. 쉬운 말로 맞춘다.
+            self.db.execute("UPDATE ledger SET reason='돈으로 바꿈' WHERE kind='exchange' AND reason='환전'")
             if self.db.execute("SELECT COUNT(*) FROM reasons").fetchone()[0] == 0:
                 self.db.executemany(
                     "INSERT INTO reasons(label, points, emoji) VALUES (?,?,?)", SEED_REASONS
@@ -201,21 +203,21 @@ class Store:
     def create_request(self, child, kind, points, reason=""):
         points = _int(points)
         if kind not in ("points", "exchange"):
-            raise RuleError("알 수 없는 요청이에요.")
+            raise RuleError("무슨 말인지 모르겠어요.")
         with self._tx():
             if len(self.pending(child)) >= MAX_PENDING:
-                raise RuleError("기다리는 요청이 너무 많아요. 먼저 답을 기다려 주세요.")
+                raise RuleError("보낸 게 너무 많아요. 엄마 아빠 답을 먼저 기다려요.")
             if kind == "points":
                 reason = _text(reason, "이유")
                 if not 1 <= points <= MAX_POINTS:
-                    raise RuleError(f"점수는 1점부터 {MAX_POINTS}점까지 요청할 수 있어요.")
+                    raise RuleError(f"점수는 1점부터 {MAX_POINTS}점까지 달라고 할 수 있어요.")
             else:
                 reason = ""
                 available = self.balance(child) - self.reserved(child)
                 if points < 1:
-                    raise RuleError("1점부터 환전할 수 있어요.")
+                    raise RuleError("1점부터 돈으로 바꿀 수 있어요.")
                 if points > available:
-                    raise RuleError(f"지금 환전할 수 있는 점수는 {max(available, 0)}점이에요.")
+                    raise RuleError(f"지금 돈으로 바꿀 수 있는 점수는 {max(available, 0)}점이에요.")
             cur = self.db.execute(
                 "INSERT INTO requests(practice, child, kind, points, reason, created_at) "
                 "VALUES (?,?,?,?,?,?)",
@@ -231,7 +233,7 @@ class Store:
                 (_now(), _int(req_id, "번호"), self.practice, child),
             )
             if cur.rowcount == 0:
-                raise RuleError("취소할 수 있는 요청이 없어요.")
+                raise RuleError("지울 수 있는 게 없어요.")
 
     # -- 승인/거절 (부모) ----------------------------------------------------
     def decide(self, req_id, approve, actor, note=""):
@@ -242,15 +244,15 @@ class Store:
                 (_int(req_id, "번호"), self.practice),
             ).fetchone()
             if row is None:
-                raise RuleError("이미 처리됐거나 없는 요청이에요.")
+                raise RuleError("벌써 답했거나 없는 거예요.")
             req = dict(row)
             if approve:
                 if req["kind"] == "points":
                     delta, kind, reason = req["points"], "request", req["reason"]
                 else:
                     if self.balance(req["child"]) < req["points"]:
-                        raise RuleError("점수가 모자라서 환전할 수 없어요.")
-                    delta, kind, reason = -req["points"], "exchange", "환전"
+                        raise RuleError("점수가 모자라서 돈으로 바꿀 수 없어요.")
+                    delta, kind, reason = -req["points"], "exchange", "돈으로 바꿈"
                 self.db.execute(
                     "INSERT INTO ledger(practice, child, points, kind, reason, actor, ref_id, created_at) "
                     "VALUES (?,?,?,?,?,?,?,?)",
@@ -267,7 +269,7 @@ class Store:
 
     # -- 칭찬 항목 (부모) ----------------------------------------------------
     def _reason_fields(self, label, points, emoji):
-        label = _text(label, "항목 이름")
+        label = _text(label, "단추 이름")
         points = _int(points)
         emoji = _text(emoji, "그림", required=False)[:8]
         if not 1 <= points <= MAX_POINTS:
@@ -293,7 +295,7 @@ class Store:
                 (label, points, emoji, reason_id),
             )
             if cur.rowcount == 0:
-                raise RuleError("그 항목을 찾지 못했어요.")
+                raise RuleError("그 단추를 찾지 못했어요.")
 
     def move_reason(self, reason_id, direction):
         """항목을 한 칸 위(up)나 아래(down)로 옮긴다. 맨 끝에서는 그대로 둔다."""
@@ -304,7 +306,7 @@ class Store:
             ids = [r["id"] for r in self.db.execute(
                 "SELECT id FROM reasons WHERE active=1 ORDER BY sort, id")]
             if reason_id not in ids:
-                raise RuleError("그 항목을 찾지 못했어요.")
+                raise RuleError("그 단추를 찾지 못했어요.")
             here = ids.index(reason_id)
             there = here - 1 if direction == "up" else here + 1
             if 0 <= there < len(ids):

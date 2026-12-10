@@ -19,8 +19,9 @@ EVENT_TYPE = "praise_bank"
 
 
 class HA:
-    def __init__(self, token=None, log=print):
+    def __init__(self, token=None, log=print, open_url=""):
         self.token = token
+        self.open_url = open_url    # 알림을 눌렀을 때 열 화면 (HA 안의 칭찬통장 주소)
         self.log = log
         self.outbox = []            # 개발 모드에서 "보냈다 치고" 적어 두는 곳
         self._queue = queue.Queue()
@@ -35,7 +36,11 @@ class HA:
         if not service:
             return
         service = service.removeprefix("notify.")
-        self._send(f"/services/notify/{service}", {"title": title, "message": message})
+        payload = {"title": title, "message": message}
+        if self.open_url:
+            # 안드로이드는 clickAction, 아이폰은 url 을 본다.
+            payload["data"] = {"clickAction": self.open_url, "url": self.open_url}
+        self._send(f"/services/notify/{service}", payload)
 
     def fire(self, data):
         self._send(f"/events/{EVENT_TYPE}", data)
