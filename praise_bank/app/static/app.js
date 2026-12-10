@@ -70,6 +70,18 @@ const nameOf = (id) => (state.names && state.names[id]) || id;
 function when(iso) {
   return new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
+// "하루와", "하준과"처럼 이름 끝소리에 맞는 말을 고른다.
+function wa(word) {
+  const code = word.charCodeAt(word.length - 1) - 0xAC00;
+  return code >= 0 && code <= 11171 && code % 28 !== 0 ? "과" : "와";
+}
+// 아이의 캐릭터 고양이 그림. kind 는 "yellow" 또는 "black", 없으면 아무것도 그리지 않는다.
+function cat(kind, size) {
+  if (kind !== "yellow" && kind !== "black") return null;
+  const span = el("span", { class: "cat" });
+  span.innerHTML = '<svg viewBox="0 0 80 80" width="' + size + '" height="' + size + '" aria-hidden="true"><use href="#cat-' + kind + '"/></svg>';
+  return span;
+}
 function signed(points) {
   return el("span", { class: points >= 0 ? "plus" : "minus" }, (points > 0 ? "+" : "") + points + "점");
 }
@@ -128,7 +140,7 @@ function renderParent() {
 
   section("balances", "아이들 점수", kids, () =>
     el("div", { class: "balances" }, kids.map((k) => el("div", { class: "balance" },
-      el("div", { class: "name" }, k.name),
+      el("div", { class: "name" }, cat(k.character, 44), k.name + (k.character_name ? " · " + k.character_name : "")),
       el("div", { class: "points" }, k.balance + "점"),
       el("div", { class: "muted" }, won(k.balance) + (k.reserved ? " · 환전 대기 " + k.reserved + "점" : ""))))));
 
@@ -142,7 +154,7 @@ function renderParent() {
           kidButtons.forEach((b) => b.classList.remove("selected"));
           e.currentTarget.classList.add("selected");
         },
-      }, k.name));
+      }, cat(k.character, 40), k.name));
       const reasonInput = el("input", {
         type: "text", maxLength: 60, placeholder: "무엇을 잘했나요?", value: g.reason,
         oninput: () => { g.reason = reasonInput.value; },
@@ -232,6 +244,8 @@ function renderChild() {
 
   section("balances", "내 점수", me, () =>
     el("div", { class: "balance big" },
+      cat(me.character, 96),
+      me.character_name ? el("div", { class: "name" }, me.name + wa(me.name) + " " + me.character_name) : null,
       el("div", { class: "points" }, me.balance + "점"),
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 환전 기다리는 중 " + me.reserved + "점" : ""))));

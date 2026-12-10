@@ -82,6 +82,8 @@ def load_members(options):
                 "role": role,
                 "ha_user": str(raw.get("ha_user") or "").strip().lower(),
                 "notify": str(raw.get("notify") or "").strip(),
+                "character": raw.get("character") if raw.get("character") in ("yellow", "black") else "",
+                "character_name": str(raw.get("character_name") or "").strip()[:20],
             }
         )
     return members
@@ -204,6 +206,8 @@ def build_state(me):
                 "name": k["name"],
                 "balance": STORE.balance(k["id"]),
                 "reserved": STORE.reserved(k["id"]),
+                "character": k["character"],
+                "character_name": k["character_name"],
             }
             for k in kids
         ],

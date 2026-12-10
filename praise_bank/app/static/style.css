@@ -32,7 +32,8 @@ header {
   border-bottom: 4px solid var(--text);
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.cats { width: 104px; height: 56px; flex: none; }
+.cats { display: flex; flex: none; }
+.cats svg { width: 52px; height: 52px; }
 h1 { margin: 0; font: 700 42px/1 var(--round); color: var(--text); }
 h2 { margin: 0 0 8px; font: 700 34px/1.05 var(--round); }
 #who { color: var(--text); font: 400 26px/1.1 var(--round); display: flex; align-items: center; gap: 8px; }
@@ -135,3 +136,10 @@ button.kid {
 button.kid.selected { background: var(--sun); box-shadow: 0 4px 0 var(--text); }
 button.kid.selected::before { content: "\2713  "; }
 button.reason { border-width: 2px; border-radius: 10px; background: #FFFFFF; }
+
+/* 아이마다 정한 캐릭터 고양이 */
+.cat { display: inline-flex; vertical-align: middle; }
+.balance .name { display: flex; align-items: center; gap: 6px; }
+.balance.big .name { justify-content: center; }
+button.kid { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+h1, button.kid { white-space: nowrap; }

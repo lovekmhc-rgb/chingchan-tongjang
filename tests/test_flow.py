@@ -71,7 +71,7 @@ def start(options, data_dir, extra_env=None):
 MEMBERS = [
     {"id": "dad", "name": "아빠", "role": "parent"},
     {"id": "mom", "name": "엄마", "role": "parent"},
-    {"id": "kid1", "name": "첫째", "role": "child"},
+    {"id": "kid1", "name": "첫째", "role": "child", "character": "yellow", "character_name": "나비"},
     {"id": "kid2", "name": "둘째", "role": "child"},
 ]
 checks = 0
@@ -117,6 +117,9 @@ def test_flow(tmp):
         ok([c["id"] for c in s["children"]] == ["kid1"], "아이는 자기 점수만 본다")
         ok(all(h["child"] == "kid1" for h in s["history"]) and len(s["history"]) == 2, "아이는 자기 내역만 본다")
         ok(kid2.state()["children"][0]["balance"] == 1, "둘째는 1점")
+        k1 = kid1.state()["children"][0]
+        ok(k1["character"] == "yellow" and k1["character_name"] == "나비", "아이의 캐릭터 고양이와 이름이 내려온다")
+        ok(kid2.state()["children"][0]["character"] == "", "캐릭터를 안 정한 아이는 빈 값")
 
         # 권한
         ok(kid1.call("/api/give", {"child": "kid1", "points": 50, "reason": "내가 나에게"})[0] == 403,
