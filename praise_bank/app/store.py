@@ -215,6 +215,28 @@ class Store:
             )
             return self.balance(child)
 
+    def give_presets(self, child, reason_ids, actor):
+        """칭찬 단추를 골라서 주기. 고른 단추 하나마다 내역 한 줄이 된다. 준 것들을 돌려준다."""
+        if not isinstance(reason_ids, list) or not reason_ids:
+            raise RuleError("칭찬 단추를 하나 이상 골라 주세요.")
+        ids = [_int(i, "번호") for i in reason_ids]
+        if len(set(ids)) != len(ids):
+            raise RuleError("같은 단추는 한 번만 고를 수 있어요.")
+        with self._tx():
+            known = {r["id"]: r for r in self.reasons()}
+            if any(i not in known for i in ids):
+                raise RuleError("없어진 단추가 있어요. 다시 골라 주세요.")
+            given, now = [], _now()
+            for i in ids:
+                r = known[i]
+                self.db.execute(
+                    "INSERT INTO ledger(practice, child, points, kind, reason, actor, created_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (self.practice, child, r["points"], "give", r["label"], actor, now),
+                )
+                given.append({"points": r["points"], "reason": r["label"], "balance": self.balance(child)})
+            return given
+
     # -- 요청 (아이) ---------------------------------------------------------
     def cooldown(self, child):
         """다시 보낼 수 있을 때까지 남은 시간(초). 지운(안 보낼래요) 것도 보낸 것으로 센다."""

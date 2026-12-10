@@ -410,6 +410,10 @@ def _child(data):
 
 def api_give(me, data):
     child = _child(data)
+    if "reason_ids" in data:   # 칭찬 단추를 골라서 주기 (고른 만큼 여러 줄)
+        for g in STORE.give_presets(child["id"], data.get("reason_ids"), me["id"]):
+            announce("give", child, me, g["points"], g["reason"], balance=g["balance"])
+        return
     balance = STORE.give(child["id"], data.get("points"), data.get("reason"), me["id"], ALLOW_MINUS)
     points = data["points"]
     announce("give" if points > 0 else "take", child, me, points,

@@ -464,6 +464,19 @@ def test_wait_rules(tmp):
         ok(dad.call("/api/request", {"kind": "points", "reason_ids": rs[:1]})[0] == 403, "서버: 부모는 보낼 수 없다")
         _, out = dad.call("/api/dev/outbox")
         ok(len([o for o in out if o["path"].startswith("/services/notify/")]) == 4, "서버: 요청 한 건마다 알림 하나")
+
+        # 칭찬 단추를 여러 개 골라 한 번에 주기
+        rs = dad.state()["reasons"]
+        before = bal(dad.state(), "kid2")["balance"]
+        code, data = dad.call("/api/give", {"child": "kid2", "reason_ids": [rs[0]["id"], rs[2]["id"]]})
+        ok(code == 200 and bal(data["state"], "kid2")["balance"] == before + rs[0]["points"] + rs[2]["points"],
+           "단추 2개를 골라 주면 두 점수가 모두 들어간다")
+        h = [x for x in data["state"]["history"] if x["child"] == "kid2"][:2]
+        ok({x["reason"] for x in h} == {rs[0]["label"], rs[2]["label"]}, "고른 단추마다 내역이 한 줄씩 생긴다")
+        for bad, why in [([], "빈 목록"), ([rs[0]["id"], rs[0]["id"]], "같은 단추 두 번"), ([9999], "없는 단추")]:
+            ok(dad.call("/api/give", {"child": "kid2", "reason_ids": bad})[0] == 400, f"잘못 골라 주기 거절: {why}")
+        ok(bal(dad.state(), "kid2")["balance"] == before + rs[0]["points"] + rs[2]["points"], "거절된 주기는 점수를 바꾸지 않는다")
+        ok(kid1.call("/api/give", {"child": "kid1", "reason_ids": [rs[0]["id"]]})[0] == 403, "아이는 골라서 줄 수 없다")
     finally:
         proc.kill()
 

@@ -17,7 +17,7 @@ const tickers = {};        // 1초마다 다시 계산해 보여 줄 것들 (남
 let historyPage = 0;       // 내역의 몇 번째 쪽을 보고 있는지 (0 = 가장 새 것)
 const PAGE_SIZE = 10;      // 내역 한 쪽에 보이는 줄 수
 const form = {             // 입력하던 값은 화면이 다시 그려져도 남도록 따로 보관
-  give: { child: null, points: 1, reason: "" },
+  give: { child: null, points: 1, reason: "", picked: [] },   // picked: 고른 칭찬 단추의 id 들
   ask: { points: 1, reason: "", picked: [] },   // picked: 고른 칭찬 단추의 id 들
   exchange: { points: 1 },
   newReason: { label: "", points: 1, emoji: "" },
@@ -125,12 +125,6 @@ function stepper(target, key, min, max) {
   return node;
 }
 
-function reasonButtons(onPick) {
-  if (!state.reasons.length) return el("p", { class: "muted" }, "아직 칭찬 단추가 없어요.");
-  return el("div", { class: "row" }, state.reasons.map((r) =>
-    el("button", { type: "button", class: "small reason", onclick: () => onPick(r) },
-      (r.emoji ? r.emoji + " " : "") + r.label + " +" + r.points)));
-}
 
 // 내역은 한 쪽에 PAGE_SIZE 줄만 보여 주고, 더 있으면 아래 단추로 넘겨 본다.
 function historyList(showChild) {
@@ -182,6 +176,41 @@ function renderParent() {
           e.currentTarget.classList.add("selected");
         },
       }, cat(k.character, 40), k.name));
+      // ① 칭찬 단추 고르기: 여러 개를 고를 수 있고, 고른 단추마다 한 줄씩 준다.
+      g.picked = g.picked.filter((id) => state.reasons.some((r) => r.id === id));
+      const total = () => state.reasons.filter((r) => g.picked.includes(r.id)).reduce((sum, r) => sum + r.points, 0);
+      const givePicked = el("button", {
+        type: "button", class: "primary", onclick: async () => {
+          if (!g.child) return toast("누구에게 줄지 골라 주세요.", true);
+          if (!g.picked.length) return toast("칭찬 단추를 먼저 골라요.", true);
+          const label = nameOf(g.child) + "에게 " + total() + "점!";
+          if (await act("api/give", { child: g.child, reason_ids: g.picked }, label)) {
+            g.picked = [];
+            pickButtons.forEach((b) => { b.classList.remove("picked"); b.ariaPressed = "false"; });
+            relabel();
+          }
+        },
+      });
+      const relabel = () => {
+        givePicked.textContent = g.picked.length ? "고른 " + g.picked.length + "개 주기 (+" + total() + "점)" : "골라서 주기";
+      };
+      const pickButtons = state.reasons.map((r) => {
+        const b = el("button", {
+          type: "button", class: "small reason" + (g.picked.includes(r.id) ? " picked" : ""),
+          ariaPressed: g.picked.includes(r.id) ? "true" : "false",
+          onclick: () => {
+            const on = !g.picked.includes(r.id);
+            g.picked = on ? g.picked.concat(r.id) : g.picked.filter((id) => id !== r.id);
+            b.classList.toggle("picked", on);
+            b.ariaPressed = on ? "true" : "false";
+            relabel();
+          },
+        }, (r.emoji ? r.emoji + " " : "") + r.label + " +" + r.points);
+        return b;
+      });
+      relabel();
+
+      // ② 단추에 없는 일은 직접 써서 주기
       const reasonInput = el("input", {
         type: "text", maxLength: 60, placeholder: "무엇을 잘했나요?", value: g.reason,
         oninput: () => { g.reason = reasonInput.value; },
@@ -190,8 +219,10 @@ function renderParent() {
       return [
         el("p", { class: "label" }, "누구에게 줄까요?"),
         el("div", { class: "row kids" }, kidButtons),
-        el("p", { class: "label" }, "무엇을 잘했나요?"),
-        reasonButtons((r) => { reasonInput.value = g.reason = r.label; points.setValue(r.points); }),
+        el("p", { class: "label" }, "잘한 일을 모두 골라요"),
+        state.reasons.length ? el("div", { class: "row" }, pickButtons) : el("p", { class: "muted" }, "아직 칭찬 단추가 없어요."),
+        el("div", { class: "row" }, givePicked),
+        el("p", { class: "label custom" }, "단추에 없는 일은 직접 써요"),
         el("div", { class: "row" }, el("div", { class: "grow" }, reasonInput)),
         el("div", { class: "row" }, points,
           el("button", {
@@ -203,7 +234,7 @@ function renderParent() {
                 points.setValue(1);
               }
             },
-          }, "점수 주기")),
+          }, "직접 써서 주기")),
       ];
     });
 
