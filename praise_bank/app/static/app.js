@@ -109,7 +109,7 @@ function stepper(target, key, min, max) {
 function reasonButtons(onPick) {
   if (!state.reasons.length) return el("p", { class: "muted" }, "아직 칭찬 항목이 없어요.");
   return el("div", { class: "row" }, state.reasons.map((r) =>
-    el("button", { type: "button", class: "small", onclick: () => onPick(r) },
+    el("button", { type: "button", class: "small reason", onclick: () => onPick(r) },
       (r.emoji ? r.emoji + " " : "") + r.label + " +" + r.points)));
 }
 
@@ -136,7 +136,7 @@ function renderParent() {
     { kids: kids.map((k) => [k.id, k.name]), reasons: state.reasons, minus: state.allow_minus }, () => {
       const g = form.give;
       const kidButtons = kids.map((k) => el("button", {
-        type: "button", class: g.child === k.id ? "selected" : "",
+        type: "button", class: "kid" + (g.child === k.id ? " selected" : ""),
         onclick: (e) => {
           g.child = k.id;
           kidButtons.forEach((b) => b.classList.remove("selected"));
@@ -149,7 +149,9 @@ function renderParent() {
       });
       const points = stepper(g, "points", state.allow_minus ? -100 : 1, 100);
       return [
-        el("div", { class: "row" }, kidButtons),
+        el("p", { class: "label" }, "누구에게 줄까요?"),
+        el("div", { class: "row kids" }, kidButtons),
+        el("p", { class: "label" }, "무엇을 잘했나요?"),
         reasonButtons((r) => { reasonInput.value = g.reason = r.label; points.setValue(r.points); }),
         el("div", { class: "row" }, el("div", { class: "grow" }, reasonInput)),
         el("div", { class: "row" }, points,

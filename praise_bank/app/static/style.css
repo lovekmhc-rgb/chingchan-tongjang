@@ -120,3 +120,18 @@ details[open] summary { margin-bottom: 10px; }
 
 /* 화면 맨 아래 버전 표시 */
 #version { text-align: center; color: var(--muted); font-size: 18px; padding: 4px 0 20px; }
+
+/* 점수 주기: "누구에게"와 "잘한 일"을 다르게 보이게 */
+.label { margin: 0 0 4px; font: 700 26px/1.05 var(--round); color: var(--muted); }
+.kids { gap: 12px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 3px dashed var(--line); }
+button.kid {
+  flex: 1 1 120px;
+  min-height: 64px;
+  border-radius: 999px;
+  background: var(--sky);
+  font-size: 38px;
+  font-weight: 700;
+}
+button.kid.selected { background: var(--sun); box-shadow: 0 4px 0 var(--text); }
+button.kid.selected::before { content: "\2713  "; }
+button.reason { border-width: 2px; border-radius: 10px; background: #FFFFFF; }
