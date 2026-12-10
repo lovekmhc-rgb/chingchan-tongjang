@@ -110,6 +110,12 @@ function stepper(target, key, min, max) {
   const input = el("input", {
     type: "number", min, max, value: target[key], inputMode: "numeric",
     oninput: () => { target[key] = parseInt(input.value, 10) || 0; },
+    // 칸을 누르면 적혀 있던 숫자가 모두 선택되어, 지우지 않고 바로 새 숫자를 쓸 수 있다.
+    // (폰에서는 누른 직후에 선택이 풀리기도 해서 한 박자 늦게 고른다.)
+    onfocus: () => setTimeout(() => input.select(), 0),
+    onclick: () => input.select(),
+    // 비워 둔 채로 나가면 가장 작은 점수로 되돌린다.
+    onblur: () => { if (input.value === "") { const v = Math.max(min, 1); input.value = v; target[key] = v; } },
   });
   const bump = (delta) => {
     const next = Math.min(max, Math.max(min, (parseInt(input.value, 10) || 0) + delta));
