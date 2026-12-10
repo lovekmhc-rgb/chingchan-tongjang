@@ -140,7 +140,7 @@ function renderParent() {
 
   section("balances", "아이들 점수", kids, () =>
     el("div", { class: "balances" }, kids.map((k) => el("div", { class: "balance" },
-      el("div", { class: "name" }, cat(k.character, 44), k.name + (k.character_name ? " · " + k.character_name : "")),
+      el("div", { class: "name" }, cat(k.character, 44), k.name),
       el("div", { class: "points" }, k.balance + "점"),
       el("div", { class: "muted" }, won(k.balance) + (k.reserved ? " · 환전 대기 " + k.reserved + "점" : ""))))));
 
