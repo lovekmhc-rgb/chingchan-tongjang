@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ha import HA  # noqa: E402
 from messages import MESSAGES  # noqa: E402
-from store import RuleError, Store  # noqa: E402
+from store import CUSTOM_WAIT, PRESET_WAIT, RuleError, Store  # noqa: E402
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -114,7 +114,13 @@ BY_ID = {m["id"]: m for m in MEMBERS}
 POINT_VALUE = int(OPTIONS.get("point_value") or 100)
 ALLOW_MINUS = bool(OPTIONS.get("allow_minus"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-STORE = Store(str(DATA_DIR / "praise_bank.db"), practice=bool(OPTIONS.get("practice_mode")))
+STORE = Store(
+    str(DATA_DIR / "praise_bank.db"),
+    practice=bool(OPTIONS.get("practice_mode")),
+    # 기다리는 시간(초). 검사할 때만 환경 변수로 바꾼다.
+    preset_wait=int(os.environ.get("REQUEST_WAIT_PRESET", PRESET_WAIT)),
+    custom_wait=int(os.environ.get("REQUEST_WAIT_CUSTOM", CUSTOM_WAIT)),
+)
 
 
 def panel_url():
@@ -246,6 +252,7 @@ def build_state(me):
     }
     if not is_parent:
         state["decisions"] = STORE.recent_decisions(me["id"])
+        state["cooldown"] = STORE.cooldown(me["id"])   # 다시 보낼 수 있을 때까지 남은 초
     if not ADDON:
         state["members"] = [{"id": m["id"], "name": m["name"], "role": m["role"]} for m in MEMBERS]
     return state
@@ -441,6 +448,10 @@ def api_practice_clear(me, data):
 # 기능 (아이들)
 # ---------------------------------------------------------------------------
 def api_request(me, data):
+    if "reason_ids" in data:   # 칭찬 단추를 골라서 보내기 (고른 만큼 여러 건)
+        for req in STORE.create_preset_requests(me["id"], data.get("reason_ids")):
+            announce("request", me, me, req["points"], req["reason"])
+        return
     req = STORE.create_request(me["id"], data.get("kind"), data.get("points"), data.get("reason"))
     announce("request" if req["kind"] == "points" else "exchange_request",
              me, me, req["points"], req["reason"])

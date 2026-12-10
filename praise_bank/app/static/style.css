@@ -165,3 +165,11 @@ body[data-bg="purple"] { --page: #E9E1FF; }
 .balance.tap:focus-visible { outline: 3px solid var(--sky-deep); outline-offset: 2px; }
 .hint { margin: 8px 0 0; }
 #sec-viewing { background: #FFF6CF; border-style: dashed; }
+
+/* 점수 주세요!: 고른 칭찬 단추는 색을 뒤집어 보여 준다 */
+button.reason.picked { background: var(--text); color: #FFFFFF; }
+button.reason.picked::before { content: "\2713  "; }
+button.waiting { opacity: 0.45; }
+.wait { margin: 0 0 6px; color: var(--minus); font: 700 26px/1.1 var(--round); }
+.rule { margin: 0 0 4px; }
+.label.custom { margin-top: 14px; padding-top: 14px; border-top: 3px dashed var(--line); }

@@ -12,11 +12,13 @@ let sections = {};         // 화면 조각: 내용이 바뀐 조각만 다시 �
 let viewKey = "";          // 누구 화면인지 (바뀌면 전부 새로 그림)
 let reasonsOpen = false;   // "항목 고치기"를 펼쳐 두었는지
 let viewAs = null;         // 엄마 아빠가 보고 있는 아이 화면 (아이 id). 없으면 내 화면
+let coolUntil = { preset: 0, custom: 0 };   // 다시 보낼 수 있는 때 (칭찬 단추 / 직접 쓰기)
+const tickers = {};        // 1초마다 다시 계산해 보여 줄 것들 (남은 시간)
 let historyPage = 0;       // 내역의 몇 번째 쪽을 보고 있는지 (0 = 가장 새 것)
 const PAGE_SIZE = 10;      // 내역 한 쪽에 보이는 줄 수
 const form = {             // 입력하던 값은 화면이 다시 그려져도 남도록 따로 보관
   give: { child: null, points: 1, reason: "" },
-  ask: { points: 1, reason: "" },
+  ask: { points: 1, reason: "", picked: [] },   // picked: 고른 칭찬 단추의 id 들
   exchange: { points: 1 },
   newReason: { label: "", points: 1, emoji: "" },
   editReason: null,        // 고치는 중인 항목 { id, label, points, emoji }
@@ -81,6 +83,12 @@ function cat(kind, size) {
   span.innerHTML = '<svg viewBox="0 0 80 80" width="' + size + '" height="' + size + '" aria-hidden="true"><use href="#cat-' + kind + '"/></svg>';
   return span;
 }
+// 남은 시간을 읽기 쉬운 말로. 예: 45초, 12분 30초
+function waitText(seconds) {
+  const m = Math.floor(seconds / 60), r = seconds % 60;
+  return m ? m + "분" + (r ? " " + r + "초" : "") : r + "초";
+}
+const secondsLeft = (kind) => Math.max(0, Math.ceil((coolUntil[kind] - Date.now()) / 1000));
 function signed(points) {
   return el("span", { class: points >= 0 ? "plus" : "minus" }, (points > 0 ? "+" : "") + points + "점");
 }
@@ -306,23 +314,81 @@ function renderChild() {
 
   section("ask", "점수 주세요!", { reasons: state.reasons }, () => {
     const a = form.ask;
+    a.picked = a.picked.filter((id) => state.reasons.some((r) => r.id === id));
+
+    // ① 칭찬 단추 고르기: 여러 개를 고를 수 있고, 고른 단추마다 한 건씩 보낸다. (1분에 한 번)
+    const pickButtons = state.reasons.map((r) => {
+      const b = el("button", {
+        type: "button", class: "small reason" + (a.picked.includes(r.id) ? " picked" : ""),
+        ariaPressed: a.picked.includes(r.id) ? "true" : "false",
+        onclick: () => {
+          const on = !a.picked.includes(r.id);
+          a.picked = on ? a.picked.concat(r.id) : a.picked.filter((id) => id !== r.id);
+          b.classList.toggle("picked", on);
+          b.ariaPressed = on ? "true" : "false";
+          tickers.ask();
+        },
+      }, (r.emoji ? r.emoji + " " : "") + r.label + " +" + r.points);
+      return b;
+    });
+    const sendPicked = el("button", {
+      type: "button", class: "primary", onclick: async () => {
+        const left = secondsLeft("preset");
+        if (left) return toast(waitText(left) + " 뒤에 또 보낼 수 있어요.", true);
+        if (!a.picked.length) return toast("칭찬 단추를 먼저 골라요.", true);
+        const count = a.picked.length;
+        if (await act("api/request", { kind: "points", reason_ids: a.picked }, count + "개를 엄마 아빠에게 보냈어요!")) {
+          a.picked = [];
+          pickButtons.forEach((b) => { b.classList.remove("picked"); b.ariaPressed = "false"; });
+          tickers.ask();
+        }
+      },
+    });
+    const pickedWait = el("p", { class: "wait" });
+
+    // ② 단추에 없는 일은 직접 써서 보내기 (30분에 한 번)
     const reasonInput = el("input", {
       type: "text", maxLength: 60, placeholder: "어떤 일을 했나요?", value: a.reason,
       oninput: () => { a.reason = reasonInput.value; },
     });
     const points = stepper(a, "points", 1, 100);
+    const sendCustom = el("button", {
+      type: "button", class: "primary", onclick: async () => {
+        const left = secondsLeft("custom");
+        if (left) return toast(waitText(left) + " 뒤에 또 보낼 수 있어요.", true);
+        if (await act("api/request", { kind: "points", points: a.points, reason: a.reason }, "엄마 아빠에게 보냈어요!")) {
+          reasonInput.value = a.reason = "";
+          points.setValue(1);
+          tickers.ask();
+        }
+      },
+    }, "직접 써서 보내기");
+    const customWait = el("p", { class: "wait" });
+
+    // 남은 시간은 1초마다 다시 적는다.
+    tickers.ask = () => {
+      const p = secondsLeft("preset"), c = secondsLeft("custom"), n = a.picked.length;
+      sendPicked.textContent = n ? "고른 " + n + "개 보내기" : "골라서 보내기";
+      sendPicked.classList.toggle("waiting", p > 0);
+      pickedWait.hidden = p === 0;
+      pickedWait.textContent = "⏰ " + waitText(p) + " 뒤에 또 보낼 수 있어요.";
+      sendCustom.classList.toggle("waiting", c > 0);
+      customWait.hidden = c === 0;
+      customWait.textContent = "⏰ " + waitText(c) + " 뒤에 또 보낼 수 있어요.";
+    };
+    tickers.ask();
+
     return [
-      reasonButtons((r) => { reasonInput.value = a.reason = r.label; points.setValue(r.points); }),
+      el("p", { class: "label" }, "한 일을 모두 골라요"),
+      state.reasons.length ? el("div", { class: "row" }, pickButtons) : el("p", { class: "muted" }, "아직 칭찬 단추가 없어요."),
+      el("div", { class: "row" }, sendPicked),
+      pickedWait,
+      el("p", { class: "muted rule" }, "한 번 보내면 1분 뒤에 또 보낼 수 있어요."),
+      el("p", { class: "label custom" }, "단추에 없는 일은 직접 써요"),
       el("div", { class: "row" }, el("div", { class: "grow" }, reasonInput)),
-      el("div", { class: "row" }, points,
-        el("button", {
-          type: "button", class: "primary", onclick: async () => {
-            if (await act("api/request", { kind: "points", points: a.points, reason: a.reason }, "엄마 아빠에게 보냈어요!")) {
-              reasonInput.value = a.reason = "";
-              points.setValue(1);
-            }
-          },
-        }, "엄마 아빠에게 보내기")),
+      el("div", { class: "row" }, points, sendCustom),
+      customWait,
+      el("p", { class: "muted rule" }, "직접 쓰는 건 30분에 한 번만 보낼 수 있어요."),
     ];
   });
 
@@ -369,6 +435,9 @@ function render() {
   if (key !== viewKey) { viewKey = key; sections = {}; app.replaceChildren(); }
 
   document.getElementById("version").textContent = "칭찬통장 " + (state.version || "");
+  if (state.cooldown) {
+    coolUntil = { preset: Date.now() + state.cooldown.preset * 1000, custom: Date.now() + state.cooldown.custom * 1000 };
+  }
   document.body.dataset.bg = state.me.background || "";   // 사람마다 정한 바탕색
   banner.hidden = !state.practice;
   banner.textContent = "연습 모드 — 진짜 점수가 아니에요";
@@ -436,5 +505,6 @@ async function refresh() {
 }
 
 refresh();
+setInterval(() => { if (state && state.me.role === "child") Object.values(tickers).forEach((tick) => tick()); }, 1000);
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

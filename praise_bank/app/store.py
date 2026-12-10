@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS requests(
   note       TEXT    NOT NULL DEFAULT '',
   decided_by TEXT,
   created_at TEXT    NOT NULL,
-  decided_at TEXT
+  decided_at TEXT,
+  source     TEXT    NOT NULL DEFAULT ''   -- preset(칭찬 단추로 보냄) | custom(직접 써서 보냄)
 );
 CREATE INDEX IF NOT EXISTS requests_status ON requests(practice, status, id);
 
@@ -56,6 +57,8 @@ SEED_REASONS = [
 
 MAX_POINTS = 100      # 한 번에 주거나 요청할 수 있는 최대 점수
 MAX_REASON = 60       # 이유 글자 수
+PRESET_WAIT = 60      # 칭찬 단추로 보내기: 한 번 보내면 이만큼(초) 기다린다
+CUSTOM_WAIT = 30 * 60 # 직접 써서 보내기: 한 번 보내면 이만큼(초) 기다린다
 MAX_PENDING = 10      # 아이 한 명이 쌓아 둘 수 있는 대기 요청 수
 
 
@@ -65,6 +68,15 @@ class RuleError(Exception):
 
 def _now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def wait_text(seconds):
+    """남은 시간을 아이가 읽기 쉬운 말로. 예: 45초, 12분 30초"""
+    seconds = max(1, int(seconds))
+    minutes, rest = divmod(seconds, 60)
+    if not minutes:
+        return f"{rest}초"
+    return f"{minutes}분" + (f" {rest}초" if rest else "")
 
 
 def _int(value, what="점수"):
@@ -87,8 +99,10 @@ def _text(value, what, required=True):
 
 
 class Store:
-    def __init__(self, path, practice=False):
+    def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT):
         self.practice = 1 if practice else 0
+        self.waits = {"preset": max(0, int(preset_wait)), "custom": max(0, int(custom_wait))}
+        self.clock = lambda: datetime.datetime.now(datetime.timezone.utc)   # 검사에서 시계를 바꿔 끼울 수 있게
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
@@ -96,6 +110,8 @@ class Store:
         self.db.executescript(SCHEMA)
         # 예전 버전의 표에는 순서 칸이 없다. 있던 항목은 만든 순서 그대로 둔다.
         columns = [r["name"] for r in self.db.execute("PRAGMA table_info(reasons)")]
+        if "source" not in [r["name"] for r in self.db.execute("PRAGMA table_info(requests)")]:
+            self.db.execute("ALTER TABLE requests ADD COLUMN source TEXT NOT NULL DEFAULT ''")
         if "sort" not in columns:
             self.db.execute("ALTER TABLE reasons ADD COLUMN sort INTEGER NOT NULL DEFAULT 0")
         with self._tx():
@@ -200,6 +216,55 @@ class Store:
             return self.balance(child)
 
     # -- 요청 (아이) ---------------------------------------------------------
+    def cooldown(self, child):
+        """다시 보낼 수 있을 때까지 남은 시간(초). 지운(안 보낼래요) 것도 보낸 것으로 센다."""
+        left = {}
+        for source, wait in self.waits.items():
+            last = self.db.execute(
+                "SELECT MAX(created_at) FROM requests WHERE practice=? AND child=? AND kind='points' AND source=?",
+                (self.practice, child, source),
+            ).fetchone()[0]
+            remain = 0
+            if last and wait:
+                passed = (self.clock() - datetime.datetime.fromisoformat(last)).total_seconds()
+                remain = max(0, int(wait - passed + 0.999))
+            left[source] = remain
+        return left
+
+    def _stamp(self):
+        return self.clock().isoformat(timespec="seconds")
+
+    def create_preset_requests(self, child, reason_ids):
+        """칭찬 단추를 골라서 보내기. 고른 단추 하나마다 요청 한 건이 된다."""
+        if not isinstance(reason_ids, list) or not reason_ids:
+            raise RuleError("칭찬 단추를 하나 이상 골라 주세요.")
+        ids = [_int(i, "번호") for i in reason_ids]
+        if len(set(ids)) != len(ids):
+            raise RuleError("같은 단추는 한 번만 고를 수 있어요.")
+        with self._tx():
+            known = {r["id"]: r for r in self.reasons()}
+            if any(i not in known for i in ids):
+                raise RuleError("없어진 단추가 있어요. 다시 골라 주세요.")
+            remain = self.cooldown(child)["preset"]
+            if remain:
+                raise RuleError(f"방금 보냈어요. {wait_text(remain)} 뒤에 또 보낼 수 있어요.")
+            room = MAX_PENDING - len(self.pending(child))
+            if room <= 0:
+                raise RuleError("보낸 게 너무 많아요. 엄마 아빠 답을 먼저 기다려요.")
+            if len(ids) > room:
+                raise RuleError(f"지금은 {room}개까지만 보낼 수 있어요. 엄마 아빠 답을 먼저 기다려요.")
+            made, now = [], self._stamp()
+            for i in ids:
+                r = known[i]
+                cur = self.db.execute(
+                    "INSERT INTO requests(practice, child, kind, points, reason, created_at, source) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (self.practice, child, "points", r["points"], r["label"], now, "preset"),
+                )
+                made.append({"id": cur.lastrowid, "child": child, "kind": "points",
+                             "points": r["points"], "reason": r["label"]})
+            return made
+
     def create_request(self, child, kind, points, reason=""):
         points = _int(points)
         if kind not in ("points", "exchange"):
@@ -211,6 +276,11 @@ class Store:
                 reason = _text(reason, "이유")
                 if not 1 <= points <= MAX_POINTS:
                     raise RuleError(f"점수는 1점부터 {MAX_POINTS}점까지 달라고 할 수 있어요.")
+                remain = self.cooldown(child)["custom"]
+                if remain:
+                    raise RuleError(f"직접 쓰는 건 30분에 한 번이에요. {wait_text(remain)} 뒤에 또 보낼 수 있어요."
+                                    if self.waits["custom"] == CUSTOM_WAIT else
+                                    f"방금 보냈어요. {wait_text(remain)} 뒤에 또 보낼 수 있어요.")
             else:
                 reason = ""
                 available = self.balance(child) - self.reserved(child)
@@ -219,9 +289,9 @@ class Store:
                 if points > available:
                     raise RuleError(f"지금 돈으로 바꿀 수 있는 점수는 {max(available, 0)}점이에요.")
             cur = self.db.execute(
-                "INSERT INTO requests(practice, child, kind, points, reason, created_at) "
-                "VALUES (?,?,?,?,?,?)",
-                (self.practice, child, kind, points, reason, _now()),
+                "INSERT INTO requests(practice, child, kind, points, reason, created_at, source) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (self.practice, child, kind, points, reason, self._stamp(), "custom" if kind == "points" else ""),
             )
             return {"id": cur.lastrowid, "child": child, "kind": kind, "points": points, "reason": reason}
 

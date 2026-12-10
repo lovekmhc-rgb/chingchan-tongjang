@@ -50,7 +50,8 @@ class Client:
 def start(options, data_dir, extra_env=None):
     Path(data_dir, "options.json").write_text(json.dumps(options), encoding="utf-8")
     port = free_port()
-    env = dict(os.environ, DATA_DIR=str(data_dir), PORT=str(port))
+    # 기다리는 규칙(1분/30분)은 따로 검사한다. 다른 검사에서는 꺼 둔다.
+    env = dict(os.environ, DATA_DIR=str(data_dir), PORT=str(port), REQUEST_WAIT_PRESET="0", REQUEST_WAIT_CUSTOM="0")
     env.pop("SUPERVISOR_TOKEN", None)
     env.update(extra_env or {})
     proc = subprocess.Popen([sys.executable, str(SERVER)], env=env,
@@ -397,6 +398,76 @@ def test_label_cleanup(tmp):
     ok(labels == ["아침에 잘 일어남", "숙제", "엄마 아빠 돕기", "방 정리"], "꼬리표만 떼고 나머지 항목은 그대로 둔다")
 
 
+def test_wait_rules(tmp):
+    print("[7] 보내기 규칙 — 칭찬 단추는 1분에 한 번, 직접 쓰기는 30분에 한 번")
+    import datetime
+    sys.path.insert(0, str(ROOT / "praise_bank" / "app"))
+    from store import RuleError, Store, wait_text
+    store = Store(str(Path(tmp) / "rules.db"))
+    now = [datetime.datetime(2026, 1, 1, 9, 0, 0, tzinfo=datetime.timezone.utc)]
+    store.clock = lambda: now[0]
+    later = lambda seconds: now.__setitem__(0, now[0] + datetime.timedelta(seconds=seconds))
+    def refused(fn):
+        try:
+            fn()
+        except RuleError as err:
+            return str(err)
+        return ""
+    ids = [r["id"] for r in store.reasons()]
+    ok(store.cooldown("kid1") == {"preset": 0, "custom": 0}, "처음에는 바로 보낼 수 있다")
+    made = store.create_preset_requests("kid1", ids[:2])
+    ok(len(made) == 2 and len(store.pending("kid1")) == 2 and made[0]["reason"] == "아침에 잘 일어남" and made[0]["points"] == 1,
+       "단추 2개를 골라 보내면 요청 2건 (이름과 점수는 단추 그대로)")
+    ok(store.cooldown("kid1")["preset"] == 60 and store.cooldown("kid2")["preset"] == 0, "보낸 아이만 1분을 기다린다")
+    later(20)
+    msg = refused(lambda: store.create_preset_requests("kid1", ids[2:]))
+    ok("40초" in msg and len(store.pending("kid1")) == 2, "1분 안에 또 보내면 남은 시간을 알려 주고 막는다")
+    store.create_request("kid1", "points", 3, "책상 정리")
+    ok(store.cooldown("kid1")["custom"] == 1800, "직접 써서 보내는 건 단추와 따로 센다 (30분)")
+    later(40)
+    ok(len(store.create_preset_requests("kid1", ids[2:])) == 1, "1분이 지나면 단추로 또 보낼 수 있다")
+    msg = refused(lambda: store.create_request("kid1", "points", 1, "또 정리"))
+    ok("29분 20초" in msg, "30분 안에 또 직접 쓰면 남은 시간을 알려 주고 막는다")
+    store.cancel_request(store.pending("kid1")[-1]["id"], "kid1")
+    ok(refused(lambda: store.create_request("kid1", "points", 1, "지우고 다시")) != "", "보낸 걸 지워도 기다리는 시간은 그대로")
+    ok(refused(lambda: store.create_request("kid1", "exchange", 1)).startswith("지금 돈으로"), "돈으로 바꾸기는 이 규칙과 상관없다")
+    later(1760)
+    ok(store.create_request("kid1", "points", 1, "30분 뒤")["id"] > 0, "30분이 지나면 다시 직접 쓸 수 있다")
+    later(60)
+    for bad, why in [([], "빈 목록"), ("1", "목록이 아님"), ([ids[0], ids[0]], "같은 단추 두 번"),
+                     ([9999], "없는 단추"), (["1"], "글자로 된 번호")]:
+        ok(refused(lambda: store.create_preset_requests("kid2", bad)) != "", f"잘못 고른 것 거절: {why}")
+    ok(store.cooldown("kid2")["preset"] == 0 and not store.pending("kid2"), "거절된 보내기는 기다리는 시간을 만들지 않는다")
+    for n in range(4, 12):
+        store.add_reason(f"일 {n}", 1)
+    many = [r["id"] for r in store.reasons()]
+    ok("개까지만" in refused(lambda: store.create_preset_requests("kid1", many)) and store.cooldown("kid1")["preset"] == 0,
+       "기다리는 게 10개를 넘게 되면 한 건도 보내지 않는다")
+    ok(wait_text(45) == "45초" and wait_text(60) == "1분" and wait_text(1760) == "29분 20초", "남은 시간을 읽기 쉽게 적는다")
+
+    # 서버를 거쳐서도 같은 규칙
+    proc, base = start({"point_value": 100, "practice_mode": False, "members": MEMBERS}, tmp,
+                       {"REQUEST_WAIT_PRESET": "60", "REQUEST_WAIT_CUSTOM": "1800"})
+    try:
+        dad, kid1, kid2 = Client(base, "dad"), Client(base, "kid1"), Client(base, "kid2")
+        rs = [r["id"] for r in kid1.state()["reasons"]]
+        code, data = kid1.call("/api/request", {"kind": "points", "reason_ids": rs[:2]})
+        ok(code == 200 and len(data["state"]["pending"]) == 2 and 55 <= data["state"]["cooldown"]["preset"] <= 60,
+           "서버: 단추 2개 → 요청 2건, 남은 시간이 화면으로 내려온다")
+        code, data = kid1.call("/api/request", {"kind": "points", "reason_ids": rs[2:3]})
+        ok(code == 400 and "뒤에 또 보낼 수 있어요" in data["error"], "서버: 1분 안에 또 보내면 거절")
+        ok(kid1.call("/api/request", {"kind": "points", "points": 2, "reason": "직접"})[0] == 200
+           and kid1.call("/api/request", {"kind": "points", "points": 2, "reason": "직접 또"})[0] == 400,
+           "서버: 직접 쓰기는 한 번만 되고 두 번째는 거절")
+        ok(kid2.call("/api/request", {"kind": "points", "reason_ids": rs[:1]})[0] == 200, "서버: 동생은 따로 센다")
+        ok(len(dad.state()["pending"]) == 4 and "cooldown" not in dad.state(), "서버: 부모는 4건을 본다")
+        ok(dad.call("/api/request", {"kind": "points", "reason_ids": rs[:1]})[0] == 403, "서버: 부모는 보낼 수 없다")
+        _, out = dad.call("/api/dev/outbox")
+        ok(len([o for o in out if o["path"].startswith("/services/notify/")]) == 4, "서버: 요청 한 건마다 알림 하나")
+    finally:
+        proc.kill()
+
+
 def test_old_database(tmp):
     print("[6] 순서 칸이 없던 예전 저장 파일")
     import sqlite3
@@ -408,8 +479,15 @@ def test_old_database(tmp):
                "points INTEGER NOT NULL, emoji TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1)")
     db.executemany("INSERT INTO reasons(label, points, active) VALUES (?,?,?)",
                    [("가", 1, 1), ("나", 2, 0), ("다", 3, 1), ("라", 4, 1)])
+    db.execute("CREATE TABLE requests(id INTEGER PRIMARY KEY AUTOINCREMENT, practice INTEGER NOT NULL DEFAULT 0, "
+               "child TEXT NOT NULL, kind TEXT NOT NULL, points INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', "
+               "status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '', decided_by TEXT, "
+               "created_at TEXT NOT NULL, decided_at TEXT)")
+    db.execute("INSERT INTO requests(child, kind, points, reason, created_at) VALUES ('kid1','points',1,'옛 요청','2026-01-01T00:00:00+00:00')")
     db.commit(); db.close()
     store = Store(path)
+    ok(len(store.pending("kid1")) == 1 and store.create_preset_requests("kid1", [store.reasons()[0]["id"]]),
+       "예전 파일의 요청도 그대로 보이고, 새 규칙으로 보낼 수 있다")
     labels = lambda: [r["label"] for r in store.reasons()]
     ok(labels() == ["가", "다", "라"], "예전 항목은 만든 순서 그대로 보인다")
     last = store.reasons()[-1]["id"]
@@ -429,4 +507,6 @@ if __name__ == "__main__":
         test_label_cleanup(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_old_database(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_wait_rules(tmp)
     print(f"\n모두 통과 ({checks}개)")
