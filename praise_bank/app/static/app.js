@@ -1,0 +1,355 @@
+// 칭찬통장 화면 (뼈대). 꾸밈 없이 동작만 한다.
+// 서버가 내려 주는 상태(state)를 받아 화면 조각(section)별로 그린다.
+"use strict";
+
+const app = document.getElementById("app");
+const who = document.getElementById("who");
+const banner = document.getElementById("banner");
+const toastBox = document.getElementById("toast");
+
+let state = null;          // 서버에서 받은 최신 상태
+let sections = {};         // 화면 조각: 내용이 바뀐 조각만 다시 그린다
+let viewKey = "";          // 누구 화면인지 (바뀌면 전부 새로 그림)
+let reasonsOpen = false;   // "항목 고치기"를 펼쳐 두었는지
+const form = {             // 입력하던 값은 화면이 다시 그려져도 남도록 따로 보관
+  give: { child: null, points: 1, reason: "" },
+  ask: { points: 1, reason: "" },
+  exchange: { points: 1 },
+  newReason: { label: "", points: 1, emoji: "" },
+};
+
+// ---------------------------------------------------------------- 도구
+function el(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value !== false && value != null) node[key] = value;
+  }
+  for (const kid of kids.flat()) {
+    if (kid != null && kid !== false) node.append(kid);   // 글자는 그대로 글자로만 들어간다
+  }
+  return node;
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? { cache: "no-store" } : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || "문제가 생겼어요."), { data, status: res.status });
+  return data;
+}
+
+let toastTimer = null;
+function toast(text, isError) {
+  toastBox.textContent = text;
+  toastBox.className = isError ? "error" : "";
+  toastBox.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastBox.hidden = true; }, 3000);
+}
+
+async function act(path, body, doneText) {
+  try {
+    const data = await api(path, body);
+    if (doneText) toast(doneText);
+    if (data.state) { state = data.state; render(); } else { await refresh(); }
+    return true;
+  } catch (err) {
+    if (err.data && err.data.error === "unregistered") { showUnregistered(err.data); return false; }
+    toast(err.message, true);
+    return false;
+  }
+}
+
+const won = (points) => (points * state.point_value).toLocaleString("ko-KR") + "원";
+const nameOf = (id) => (state.names && state.names[id]) || id;
+function when(iso) {
+  return new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function signed(points) {
+  return el("span", { class: points >= 0 ? "plus" : "minus" }, (points > 0 ? "+" : "") + points + "점");
+}
+
+// 내용이 바뀐 조각만 다시 그린다. (5초마다 새로 받아도 입력 중인 칸이 지워지지 않게)
+function section(key, title, signature, build) {
+  let sec = sections[key];
+  if (!sec) {
+    sec = sections[key] = { node: el("section", { id: "sec-" + key }), sig: null };
+    app.append(sec.node);
+  }
+  const sig = JSON.stringify(signature);
+  if (sec.sig === sig) return;
+  sec.sig = sig;
+  sec.node.replaceChildren(el("h2", {}, title), ...[build()].flat());
+}
+
+function stepper(target, key, min, max) {
+  const input = el("input", {
+    type: "number", min, max, value: target[key], inputMode: "numeric",
+    oninput: () => { target[key] = parseInt(input.value, 10) || 0; },
+  });
+  const bump = (delta) => {
+    const next = Math.min(max, Math.max(min, (parseInt(input.value, 10) || 0) + delta));
+    input.value = next;
+    target[key] = next;
+  };
+  const node = el("span", { class: "row" },
+    el("button", { type: "button", onclick: () => bump(-1), ariaLabel: "1점 줄이기" }, "−"),
+    input,
+    el("button", { type: "button", onclick: () => bump(1), ariaLabel: "1점 늘리기" }, "+"),
+    "점");
+  node.setValue = (value) => { input.value = value; target[key] = value; };
+  return node;
+}
+
+function reasonButtons(onPick) {
+  if (!state.reasons.length) return el("p", { class: "muted" }, "아직 칭찬 항목이 없어요.");
+  return el("div", { class: "row" }, state.reasons.map((r) =>
+    el("button", { type: "button", class: "small", onclick: () => onPick(r) },
+      (r.emoji ? r.emoji + " " : "") + r.label + " +" + r.points)));
+}
+
+function historyList(showChild) {
+  if (!state.history.length) return el("p", { class: "muted" }, "아직 내역이 없어요.");
+  return el("ul", { class: "list" }, state.history.map((h) => el("li", {},
+    signed(h.points),
+    el("span", { class: "what" }, (showChild ? nameOf(h.child) + " · " : "") + h.reason),
+    el("span", { class: "when" }, nameOf(h.actor) + " · " + when(h.created_at)))));
+}
+
+// ---------------------------------------------------------------- 엄마 아빠 화면
+function renderParent() {
+  const kids = state.children;
+  if (!kids.some((k) => k.id === form.give.child)) form.give.child = kids.length === 1 ? kids[0].id : null;
+
+  section("balances", "아이들 점수", kids, () =>
+    el("div", { class: "balances" }, kids.map((k) => el("div", { class: "balance" },
+      el("div", { class: "name" }, k.name),
+      el("div", { class: "points" }, k.balance + "점"),
+      el("div", { class: "muted" }, won(k.balance) + (k.reserved ? " · 환전 대기 " + k.reserved + "점" : ""))))));
+
+  section("give", "점수 주기",
+    { kids: kids.map((k) => [k.id, k.name]), reasons: state.reasons, minus: state.allow_minus }, () => {
+      const g = form.give;
+      const kidButtons = kids.map((k) => el("button", {
+        type: "button", class: g.child === k.id ? "selected" : "",
+        onclick: (e) => {
+          g.child = k.id;
+          kidButtons.forEach((b) => b.classList.remove("selected"));
+          e.currentTarget.classList.add("selected");
+        },
+      }, k.name));
+      const reasonInput = el("input", {
+        type: "text", maxLength: 60, placeholder: "무엇을 잘했나요?", value: g.reason,
+        oninput: () => { g.reason = reasonInput.value; },
+      });
+      const points = stepper(g, "points", state.allow_minus ? -100 : 1, 100);
+      return [
+        el("div", { class: "row" }, kidButtons),
+        reasonButtons((r) => { reasonInput.value = g.reason = r.label; points.setValue(r.points); }),
+        el("div", { class: "row" }, el("div", { class: "grow" }, reasonInput)),
+        el("div", { class: "row" }, points,
+          el("button", {
+            type: "button", class: "primary", onclick: async () => {
+              if (!g.child) return toast("누구에게 줄지 골라 주세요.", true);
+              const label = nameOf(g.child) + "에게 " + g.points + "점!";
+              if (await act("api/give", { child: g.child, points: g.points, reason: g.reason }, label)) {
+                reasonInput.value = g.reason = "";
+                points.setValue(1);
+              }
+            },
+          }, "점수 주기")),
+      ];
+    });
+
+  section("pending", "기다리는 요청", state.pending, () => {
+    if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 요청이 없어요.");
+    return el("ul", { class: "list" }, state.pending.map((p) => {
+      const isExchange = p.kind === "exchange";
+      return el("li", {},
+        el("span", { class: "what" }, nameOf(p.child) + " · " +
+          (isExchange ? "환전 " + p.points + "점 → " + won(p.points) : p.reason + " · " + p.points + "점")),
+        el("span", { class: "when" }, when(p.created_at)),
+        el("button", {
+          type: "button", class: "small primary",
+          onclick: () => act("api/decide", { id: p.id, approve: true }, isExchange ? "환전 완료로 처리했어요." : "승인했어요."),
+        }, isExchange ? "돈 줬어요" : "승인"),
+        el("button", {
+          type: "button", class: "small",
+          onclick: () => act("api/decide", { id: p.id, approve: false }, "거절했어요."),
+        }, "거절"));
+    }));
+  });
+
+  section("history", "내역", state.history, () => historyList(true));
+
+  section("reasons", "칭찬 항목", state.reasons, () => {
+    const n = form.newReason;
+    const label = el("input", { type: "text", maxLength: 60, placeholder: "새 항목 이름", value: n.label, oninput: () => { n.label = label.value; } });
+    const emoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: n.emoji, style: "width:110px", oninput: () => { n.emoji = emoji.value; } });
+    const points = stepper(n, "points", 1, 100);
+    return el("details", { open: reasonsOpen, ontoggle: (e) => { reasonsOpen = e.currentTarget.open; } },
+      el("summary", {}, "항목 고치기 (" + state.reasons.length + "개)"),
+      el("ul", { class: "list" }, state.reasons.map((r) => el("li", {},
+        el("span", { class: "what" }, (r.emoji ? r.emoji + " " : "") + r.label),
+        el("span", { class: "plus" }, "+" + r.points + "점"),
+        el("button", { type: "button", class: "small", onclick: () => act("api/reasons/delete", { id: r.id }) }, "지우기")))),
+      el("div", { class: "row", style: "margin-top:12px" }, el("div", { class: "grow" }, label), emoji),
+      el("div", { class: "row" }, points,
+        el("button", {
+          type: "button", onclick: async () => {
+            if (await act("api/reasons/add", { label: n.label, points: n.points, emoji: n.emoji }, "항목을 더했어요.")) {
+              n.label = ""; n.emoji = ""; n.points = 1;
+            }
+          },
+        }, "항목 더하기")));
+  });
+
+  if (state.practice) {
+    section("practice", "연습 모드", 1, () => [
+      el("p", { class: "muted" }, "지금 누르는 것은 연습 기록으로만 남아요. 진짜 점수는 그대로예요."),
+      el("button", {
+        type: "button", onclick: (e) => {
+          const btn = e.currentTarget;
+          if (btn.dataset.sure) { delete btn.dataset.sure; btn.textContent = "연습 기록 모두 지우기"; act("api/practice/clear", {}, "연습 기록을 지웠어요."); }
+          else { btn.dataset.sure = "1"; btn.textContent = "한 번 더 누르면 지워져요"; }
+        },
+      }, "연습 기록 모두 지우기"),
+    ]);
+  }
+}
+
+// ---------------------------------------------------------------- 아이 화면
+function renderChild() {
+  const me = state.children[0];
+  const available = Math.max(0, me.balance - me.reserved);
+
+  section("balances", "내 점수", me, () =>
+    el("div", { class: "balance big" },
+      el("div", { class: "points" }, me.balance + "점"),
+      el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
+        (me.reserved ? " · 환전 기다리는 중 " + me.reserved + "점" : ""))));
+
+  section("ask", "점수 요청하기", { reasons: state.reasons }, () => {
+    const a = form.ask;
+    const reasonInput = el("input", {
+      type: "text", maxLength: 60, placeholder: "어떤 일을 했나요?", value: a.reason,
+      oninput: () => { a.reason = reasonInput.value; },
+    });
+    const points = stepper(a, "points", 1, 100);
+    return [
+      reasonButtons((r) => { reasonInput.value = a.reason = r.label; points.setValue(r.points); }),
+      el("div", { class: "row" }, el("div", { class: "grow" }, reasonInput)),
+      el("div", { class: "row" }, points,
+        el("button", {
+          type: "button", class: "primary", onclick: async () => {
+            if (await act("api/request", { kind: "points", points: a.points, reason: a.reason }, "요청을 보냈어요.")) {
+              reasonInput.value = a.reason = "";
+              points.setValue(1);
+            }
+          },
+        }, "요청 보내기")),
+    ];
+  });
+
+  section("exchange", "돈으로 바꾸기", { available, value: state.point_value }, () => {
+    const x = form.exchange;
+    if (available < 1) return el("p", { class: "muted" }, "바꿀 수 있는 점수가 아직 없어요.");
+    if (x.points > available) x.points = available;
+    const points = stepper(x, "points", 1, available);
+    return [
+      el("p", { class: "muted" }, "바꿀 수 있는 점수 " + available + "점 (1점 = " + state.point_value + "원)"),
+      el("div", { class: "row" }, points,
+        el("button", {
+          type: "button", class: "primary",
+          onclick: () => act("api/request", { kind: "exchange", points: x.points }, x.points + "점 환전을 신청했어요."),
+        }, "환전 신청")),
+    ];
+  });
+
+  section("pending", "답을 기다리는 요청", state.pending, () => {
+    if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 요청이 없어요.");
+    return el("ul", { class: "list" }, state.pending.map((p) => el("li", {},
+      el("span", { class: "what" }, p.kind === "exchange"
+        ? "환전 " + p.points + "점 → " + won(p.points) : p.reason + " · " + p.points + "점"),
+      el("span", { class: "when" }, when(p.created_at)),
+      el("button", { type: "button", class: "small", onclick: () => act("api/cancel", { id: p.id }, "취소했어요.") }, "취소"))));
+  });
+
+  section("decisions", "받은 답", state.decisions || [], () => {
+    const list = state.decisions || [];
+    if (!list.length) return el("p", { class: "muted" }, "아직 받은 답이 없어요.");
+    return el("ul", { class: "list" }, list.map((d) => el("li", {},
+      el("span", { class: d.status === "approved" ? "plus" : "minus" }, d.status === "approved" ? "승인" : "거절"),
+      el("span", { class: "what" }, (d.kind === "exchange" ? "환전 " + d.points + "점" : d.reason + " · " + d.points + "점") +
+        (d.note ? " — " + d.note : "")),
+      el("span", { class: "when" }, when(d.decided_at)))));
+  });
+
+  section("history", "내역", state.history, () => historyList(false));
+}
+
+// ---------------------------------------------------------------- 공통
+function render() {
+  const key = state.me.id + "/" + state.me.role;
+  if (key !== viewKey) { viewKey = key; sections = {}; app.replaceChildren(); }
+
+  banner.hidden = !state.practice;
+  banner.textContent = "연습 모드 — 진짜 점수가 아니에요";
+
+  const whoSig = JSON.stringify([state.me, state.members]);
+  if (who.dataset.sig !== whoSig) {
+    who.dataset.sig = whoSig;
+    who.replaceChildren(state.me.name);
+    if (state.dev && state.members) {
+      // PC 에서 개발할 때만 보이는 "가족 바꾸기"
+      const select = el("select", {
+        ariaLabel: "가족 바꾸기",
+        onchange: async () => { await api("api/dev/login", { id: select.value }); await refresh(); },
+      }, state.members.map((m) => el("option", { value: m.id, selected: m.id === state.me.id }, m.name)));
+      who.replaceChildren(select);
+    }
+  }
+
+  if (state.me.role === "parent") renderParent(); else renderChild();
+}
+
+function showUnregistered(info) {
+  viewKey = ""; sections = {}; who.replaceChildren(); who.dataset.sig = ""; banner.hidden = true;
+  if (info.dev) {
+    app.replaceChildren(el("section", {},
+      el("h2", {}, "누구로 들어갈까요? (PC 개발 모드)"),
+      el("div", { class: "row" }, (info.members || []).map((m) => el("button", {
+        type: "button", onclick: async () => { await api("api/dev/login", { id: m.id }); await refresh(); },
+      }, m.name)))));
+    return;
+  }
+  const u = info.ha_user || {};
+  app.replaceChildren(el("section", {},
+    el("h2", {}, "아직 등록되지 않은 사용자예요"),
+    el("p", {}, "엄마 아빠에게 이 화면을 보여 주세요."),
+    el("p", { class: "muted" },
+      "칭찬통장 앱 설정의 members 에서, 이 사람의 ha_user 칸에 아래 로그인 아이디를 적고 앱을 다시 시작하면 됩니다."),
+    el("ul", { class: "list" },
+      el("li", {}, el("span", { class: "what" }, "로그인 아이디"), el("strong", {}, u.username || "(알 수 없음)")),
+      el("li", {}, el("span", { class: "what" }, "표시 이름"), el("span", {}, u.display_name || "(알 수 없음)")),
+      el("li", {}, el("span", { class: "what" }, "사용자 ID"), el("span", { class: "when" }, u.id || "(알 수 없음)")))));
+}
+
+async function refresh() {
+  try {
+    state = await api("api/state");
+    render();
+  } catch (err) {
+    if (err.data && err.data.error === "unregistered") showUnregistered(err.data);
+    else if (!state) app.replaceChildren(el("p", { class: "muted" }, "서버에 연결할 수 없어요. 잠시 뒤 다시 시도합니다."));
+  }
+}
+
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

@@ -1,0 +1,56 @@
+name: "칭찬통장"
+version: "0.1.1"
+slug: "praise_bank"
+description: "우리 가족 칭찬 점수 통장 (뼈대)"
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+
+# HA 화면 안(사이드바)에서 열린다. 로그인은 HA 가 맡는다.
+ingress: true
+ingress_port: 8099
+panel_icon: "mdi:star-circle"
+panel_title: "칭찬통장"
+panel_admin: false          # 관리자가 아닌 아이들 계정에도 메뉴가 보이게
+
+# 폰 알림, 이벤트, 센서를 보내기 위해 HA Core API 를 쓴다.
+homeassistant_api: true
+
+options:
+  point_value: 100          # 1점 = 몇 원
+  practice_mode: true       # true 면 연습 기록만 쌓인다. 진짜로 쓸 때 false
+  allow_minus: false        # 점수 깎기 허용 여부 (가족회의에서 결정)
+  members:
+    - id: dad
+      name: "아빠"
+      role: parent
+      ha_user: ""
+      notify: ""
+    - id: mom
+      name: "엄마"
+      role: parent
+      ha_user: ""
+      notify: ""
+    - id: kid1
+      name: "첫째"
+      role: child
+      ha_user: ""
+      notify: ""
+    - id: kid2
+      name: "둘째"
+      role: child
+      ha_user: ""
+      notify: ""
+
+schema:
+  point_value: int
+  practice_mode: bool
+  allow_minus: bool
+  members:
+    - id: str
+      name: str
+      role: list(parent|child)
+      ha_user: str?
+      notify: str?

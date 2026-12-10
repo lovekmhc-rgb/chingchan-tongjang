@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""칭찬통장 흐름 테스트. 서버를 임시 폴더에 띄워 실제로 눌러 본다.
+
+실행:  python tests/test_flow.py
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SERVER = ROOT / "praise_bank" / "app" / "server.py"
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class Client:
+    def __init__(self, base, user=None):
+        self.base, self.user = base, user
+
+    def call(self, path, body=None):
+        req = urllib.request.Request(self.base + path)
+        if self.user:
+            req.add_header("Cookie", f"dev_user={self.user}")
+        if body is not None:
+            req.data = json.dumps(body).encode()
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    def state(self):
+        code, data = self.call("/api/state")
+        assert code == 200, (code, data)
+        return data
+
+
+def start(options, data_dir, extra_env=None):
+    Path(data_dir, "options.json").write_text(json.dumps(options), encoding="utf-8")
+    port = free_port()
+    env = dict(os.environ, DATA_DIR=str(data_dir), PORT=str(port))
+    env.pop("SUPERVISOR_TOKEN", None)
+    env.update(extra_env or {})
+    proc = subprocess.Popen([sys.executable, str(SERVER)], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(base + "/", timeout=1).read()
+            return proc, base
+        except urllib.error.HTTPError:
+            return proc, base
+        except OSError:
+            time.sleep(0.1)
+    proc.kill()
+    raise RuntimeError(proc.stdout.read().decode())
+
+
+MEMBERS = [
+    {"id": "dad", "name": "아빠", "role": "parent"},
+    {"id": "mom", "name": "엄마", "role": "parent"},
+    {"id": "kid1", "name": "첫째", "role": "child"},
+    {"id": "kid2", "name": "둘째", "role": "child"},
+]
+checks = 0
+
+
+def ok(cond, what):
+    global checks
+    assert cond, "실패: " + what
+    checks += 1
+    print("  통과 —", what)
+
+
+def bal(state, child):
+    return next(c for c in state["children"] if c["id"] == child)
+
+
+def test_flow(tmp):
+    print("[1] 기본 흐름 (실제 모드)")
+    proc, base = start({"point_value": 100, "practice_mode": False, "allow_minus": False,
+                        "members": MEMBERS}, tmp)
+    try:
+        dad, mom = Client(base, "dad"), Client(base, "mom")
+        kid1, kid2, nobody = Client(base, "kid1"), Client(base, "kid2"), Client(base)
+
+        code, data = nobody.call("/api/state")
+        ok(code == 403 and data["error"] == "unregistered", "누구인지 모르면 들어올 수 없다")
+        for path in ("/", "/app.js", "/style.css"):
+            with urllib.request.urlopen(base + path) as res:
+                ok(res.status == 200 and len(res.read()) > 100, f"화면 파일 {path}")
+
+        ok(len(dad.state()["reasons"]) == 3, "처음에는 예시 항목 3개")
+        code, data = dad.call("/api/give", {"child": "kid1", "points": 2, "reason": "  숙제를   다 했어요 "})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == 2, "아빠가 첫째에게 2점")
+        ok(data["state"]["history"][0]["reason"] == "숙제를 다 했어요", "이유의 군더더기 공백 정리")
+        mom.call("/api/give", {"child": "kid1", "points": 3, "reason": "설거지 돕기"})
+        mom.call("/api/give", {"child": "kid2", "points": 1, "reason": "일찍 일어남"})
+        ok(bal(mom.state(), "kid1")["balance"] == 5, "엄마도 줄 수 있고 합계는 5점")
+
+        s = kid1.state()
+        ok([c["id"] for c in s["children"]] == ["kid1"], "아이는 자기 점수만 본다")
+        ok(all(h["child"] == "kid1" for h in s["history"]) and len(s["history"]) == 2, "아이는 자기 내역만 본다")
+        ok(kid2.state()["children"][0]["balance"] == 1, "둘째는 1점")
+
+        # 권한
+        ok(kid1.call("/api/give", {"child": "kid1", "points": 50, "reason": "내가 나에게"})[0] == 403,
+           "아이는 점수를 줄 수 없다")
+        ok(kid1.call("/api/reasons/add", {"label": "숨쉬기", "points": 100})[0] == 403, "아이는 항목을 못 고친다")
+        ok(dad.call("/api/request", {"kind": "points", "points": 1, "reason": "x"})[0] == 403,
+           "부모 계정으로는 요청을 못 보낸다")
+
+        # 잘못된 값
+        for body, what in [
+            ({"child": "kid1", "points": 0, "reason": "x"}, "0점"),
+            ({"child": "kid1", "points": 101, "reason": "x"}, "101점"),
+            ({"child": "kid1", "points": -1, "reason": "x"}, "깎기(꺼져 있음)"),
+            ({"child": "kid1", "points": "2", "reason": "x"}, "글자로 된 점수"),
+            ({"child": "kid1", "points": 1.5, "reason": "x"}, "소수 점수"),
+            ({"child": "kid1", "points": True, "reason": "x"}, "true 점수"),
+            ({"child": "kid1", "points": 1, "reason": "   "}, "빈 이유"),
+            ({"child": "kid1", "points": 1, "reason": "가" * 61}, "너무 긴 이유"),
+            ({"child": "dad", "points": 1, "reason": "x"}, "아이가 아닌 사람"),
+            ({"child": "nobody", "points": 1, "reason": "x"}, "없는 사람"),
+        ]:
+            ok(dad.call("/api/give", body)[0] == 400, f"거부: {what}")
+        ok(bal(dad.state(), "kid1")["balance"] == 5, "거부된 요청은 점수를 바꾸지 않는다")
+
+        # 점수 요청 → 승인 / 거절
+        code, data = kid1.call("/api/request", {"kind": "points", "points": 2, "reason": "동생 책 읽어 줌"})
+        ok(code == 200 and len(data["state"]["pending"]) == 1, "첫째가 2점 요청")
+        kid1.call("/api/request", {"kind": "points", "points": 9, "reason": "그냥"})
+        pend = dad.state()["pending"]
+        ok(len(pend) == 2 and len(kid2.state()["pending"]) == 0, "부모는 요청 2개를 보고, 동생에겐 안 보인다")
+        ok(kid2.call("/api/cancel", {"id": pend[0]["id"]})[0] == 400, "남의 요청은 취소할 수 없다")
+        code, data = dad.call("/api/decide", {"id": pend[0]["id"], "approve": True})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == 7, "승인하면 7점")
+        ok(dad.call("/api/decide", {"id": pend[0]["id"], "approve": True})[0] == 400, "같은 요청을 두 번 승인할 수 없다")
+        code, data = mom.call("/api/decide", {"id": pend[1]["id"], "approve": False, "note": "이유를 더 자세히"})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == 7, "거절하면 점수 그대로")
+        d = kid1.state()["decisions"]
+        ok({x["status"] for x in d} == {"approved", "rejected"} and
+           any(x["note"] == "이유를 더 자세히" for x in d), "아이가 승인/거절 결과와 메모를 본다")
+
+        # 환전
+        ok(kid1.call("/api/request", {"kind": "exchange", "points": 8})[0] == 400, "가진 것보다 많이 환전 신청 불가")
+        ok(kid1.call("/api/request", {"kind": "exchange", "points": 0})[0] == 400, "0점 환전 불가")
+        code, data = kid1.call("/api/request", {"kind": "exchange", "points": 5})
+        me = data["state"]["children"][0]
+        ok(code == 200 and me["balance"] == 7 and me["reserved"] == 5, "5점 환전 신청 — 받기 전까진 점수 그대로, 대기 5점")
+        ok(kid1.call("/api/request", {"kind": "exchange", "points": 3})[0] == 400, "대기 중인 점수는 또 신청할 수 없다")
+        code, data = kid1.call("/api/request", {"kind": "exchange", "points": 2})
+        ok(code == 200, "남은 2점은 신청 가능")
+        ex = [p for p in dad.state()["pending"] if p["kind"] == "exchange"]
+        code, data = dad.call("/api/decide", {"id": ex[0]["id"], "approve": True})
+        b = bal(data["state"], "kid1")
+        ok(code == 200 and b["balance"] == 2 and b["reserved"] == 2, "돈을 주면 5점이 빠져 2점 (대기 2점)")
+        ok(data["state"]["history"][0]["points"] == -5 and data["state"]["history"][0]["kind"] == "exchange",
+           "내역에 환전 -5점")
+        code, data = kid1.call("/api/cancel", {"id": ex[1]["id"]})
+        ok(code == 200 and data["state"]["children"][0]["reserved"] == 0, "아이가 자기 환전 신청을 취소")
+
+        # 항목 고치기
+        code, data = dad.call("/api/reasons/add", {"label": "방 정리", "points": 2, "emoji": "🧹"})
+        ok(code == 200 and data["state"]["reasons"][-1]["label"] == "방 정리", "항목 더하기")
+        rid = data["state"]["reasons"][0]["id"]
+        code, data = dad.call("/api/reasons/delete", {"id": rid})
+        ok(code == 200 and all(r["id"] != rid for r in data["state"]["reasons"]), "항목 지우기")
+        ok(len(kid1.state()["reasons"]) == 3, "아이 화면에도 바뀐 항목이 보인다")
+        ok(dad.call("/api/practice/clear", {})[0] == 400, "실제 모드에서는 기록을 지울 수 없다")
+
+        # HA 로 나간 것 (개발 모드에서는 outbox 에 적힌다)
+        _, out = dad.call("/api/dev/outbox")
+        events = [o["payload"] for o in out if o["path"] == "/events/praise_bank"]
+        ok([e["action"] for e in events] == [
+            "give", "give", "give", "request", "request", "request_approved", "request_rejected",
+            "exchange_request", "exchange_request", "exchange_approved"], "HA 이벤트가 순서대로 나간다")
+        ok(events[5]["balance"] == 7 and events[9]["won"] == 500 and events[0]["practice"] is False,
+           "이벤트에 남은 점수·금액이 들어 있다")
+        sensors = [o for o in out if o["path"] == "/states/sensor.praise_bank_kid1"]
+        ok(sensors[-1]["payload"]["state"] == 2 and sensors[-1]["payload"]["attributes"]["won"] == 200,
+           "첫째 센서가 2점(200원)")
+    finally:
+        proc.kill()
+        proc.wait()
+
+    print("[2] 껐다 켜도 기록이 남는가")
+    proc, base = start({"point_value": 100, "practice_mode": False, "members": MEMBERS}, tmp)
+    try:
+        ok(bal(Client(base, "dad").state(), "kid1")["balance"] == 2, "다시 켜도 첫째는 2점")
+    finally:
+        proc.kill()
+        proc.wait()
+
+    print("[3] 연습 모드는 진짜 점수와 섞이지 않는가")
+    opts = {"point_value": 100, "practice_mode": True, "allow_minus": True, "members": MEMBERS}
+    proc, base = start(opts, tmp)
+    try:
+        dad = Client(base, "dad")
+        s = dad.state()
+        ok(s["practice"] and bal(s, "kid1")["balance"] == 0, "연습 모드는 0점에서 시작")
+        ok(len(s["reasons"]) == 3, "칭찬 항목은 두 모드가 함께 쓴다")
+        dad.call("/api/give", {"child": "kid1", "points": 30, "reason": "연습"})
+        code, data = dad.call("/api/give", {"child": "kid1", "points": -4, "reason": "깎기 연습"})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == 26, "깎기를 켜면 -4점 가능")
+        _, out = dad.call("/api/dev/outbox")
+        ok(not any("/states/" in o["path"] for o in out), "연습 점수는 센서로 올리지 않는다")
+        ok(out[-1]["payload"]["practice"] is True and out[-1]["payload"]["action"] == "take",
+           "연습 이벤트에는 practice 표시")
+        code, data = dad.call("/api/practice/clear", {})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == 0, "연습 기록 지우기")
+    finally:
+        proc.kill()
+        proc.wait()
+    proc, base = start({"point_value": 100, "practice_mode": False, "members": MEMBERS}, tmp)
+    try:
+        ok(bal(Client(base, "dad").state(), "kid1")["balance"] == 2, "연습을 하고 지워도 진짜 점수는 2점 그대로")
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def raw_get(base, path, headers=None):
+    """한글 헤더를 UTF-8 바이트 그대로 보내기 위해 http.client 를 직접 쓴다."""
+    import http.client
+    host, port = base.replace("http://", "").split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=5)
+    conn.putrequest("GET", path)
+    for key, value in (headers or {}).items():
+        conn.putheader(key, value.encode("utf-8"))
+    conn.endheaders()
+    res = conn.getresponse()
+    body = json.loads(res.read())
+    conn.close()
+    return res.status, body
+
+
+def test_addon_mode(tmp):
+    print("[4] HA 앱 모드 — 접속 제한과 사용자 구분")
+    members = [dict(m) for m in MEMBERS]
+    members[0]["ha_user"] = "Myeongho"          # 대소문자는 가리지 않는다
+    members[2]["ha_user"] = "kid1_login"
+    members[3]["ha_user"] = "0123abcd"          # 사용자 ID 로도 맞출 수 있다
+    opts = {"point_value": 100, "practice_mode": True, "members": members}
+
+    proc, base = start(opts, tmp, {"SUPERVISOR_TOKEN": "test-token"})
+    try:
+        code, data = raw_get(base, "/api/state", {"X-Remote-User-Name": "myeongho"})
+        ok(code == 403 and "Home Assistant" in data["error"], "HA 를 거치지 않은 직접 접속은 막힌다")
+    finally:
+        proc.kill()
+        proc.wait()
+
+    proc, base = start(opts, tmp, {"SUPERVISOR_TOKEN": "test-token", "INGRESS_IP": "127.0.0.1"})
+    try:
+        code, data = raw_get(base, "/api/state", {"X-Remote-User-Name": "myeongho"})
+        ok(code == 200 and data["me"]["id"] == "dad" and data["dev"] is False, "로그인 아이디로 아빠를 알아본다")
+        code, data = raw_get(base, "/api/state", {"X-Remote-User-Name": "Kid1_Login",
+                                                  "X-Remote-User-Display-Name": "첫째"})
+        ok(code == 200 and data["me"] == {"id": "kid1", "name": "첫째", "role": "child"}, "첫째를 알아본다")
+        ok("members" not in data, "앱 모드에서는 '가족 바꾸기'가 없다")
+        code, data = raw_get(base, "/api/state", {"X-Remote-User-Id": "0123ABCD", "X-Remote-User-Name": "junny"})
+        ok(code == 200 and data["me"]["id"] == "kid2", "사용자 ID 로 둘째를 알아본다")
+        code, data = raw_get(base, "/api/state", {"X-Remote-User-Id": "ffff", "X-Remote-User-Name": "mom_login",
+                                                  "X-Remote-User-Display-Name": "엄마 계정"})
+        ok(code == 403 and data["error"] == "unregistered" and data["ha_user"] == {
+            "id": "ffff", "username": "mom_login", "display_name": "엄마 계정"},
+           "등록 안 된 사람에겐 로그인 아이디를 알려 준다(한글 이름도 깨지지 않음)")
+        code, data = raw_get(base, "/api/state", {"X-Remote-User-Name": "someone",
+                                                  "X-Remote-User-Display-Name": "myeongho"})
+        ok(code == 403, "표시 이름만 같아서는 들어올 수 없다")
+        code, data = raw_get(base, "/api/state", {"Cookie": "dev_user=dad"})
+        ok(code == 403, "개발용 '가족 바꾸기' 쿠키는 앱 모드에서 통하지 않는다")
+        code, data = raw_get(base, "/api/dev/outbox", {"X-Remote-User-Name": "myeongho"})
+        ok(code == 404, "개발용 주소는 앱 모드에서 없다")
+        # HA 에 연결할 수 없어도(여기엔 supervisor 가 없다) 점수 처리는 돼야 한다.
+        dad = Client(base)
+        dad.call = lambda path, body=None, _c=dad: _post_as(base, path, body, "myeongho")
+        code, data = dad.call("/api/give", {"child": "kid1", "points": 1, "reason": "HA 없이도"})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == 1, "HA 호출이 실패해도 점수는 들어간다")
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def _post_as(base, path, body, username):
+    req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "X-Remote-User-Name": username})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as res:
+            return res.status, json.loads(res.read())
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read())
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        test_flow(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_addon_mode(tmp)
+    print(f"\n모두 통과 ({checks}개)")
