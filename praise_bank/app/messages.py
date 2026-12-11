@@ -56,7 +56,17 @@ MESSAGES = {
     "treasure": {
         "to": "parents",
         "title": "{child}: 보물 상자를 열었어요!",
-        "body": "{reason} · +{points}점 (지금 {balance}점)",
+        "body": "{reason} · +{points}점 (끝내기 때 확인해서 통장에 넣어요)",
+    },
+    "treasure_all_child": {
+        "to": "child",
+        "title": "🎉 모든 보물을 찾았어요!",
+        "body": "대단해요! 아빠가 점수를 확인하면 통장에 들어가요.",
+    },
+    "treasure_all_done": {
+        "to": "parents",
+        "title": "🎉 모든 보물을 다 찾았어요!",
+        "body": "{names} 모두 보물을 다 찾았어요. 끝내기를 눌러 점수를 확인해 주세요.",
     },
     "treasure_found": {
         "to": "child",

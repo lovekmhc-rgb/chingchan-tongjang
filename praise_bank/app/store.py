@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS hunts(
   started_by TEXT    NOT NULL,
   started_at TEXT    NOT NULL,
   ends_at    TEXT    NOT NULL,
-  ended_at   TEXT                       -- 아빠가 일찍 끝냈을 때
+  ended_at   TEXT,                      -- 아빠가 일찍 끝냈을 때
+  settled_at TEXT,                      -- 아빠가 점수를 확인해 적용(또는 안 함)한 때
+  settled    TEXT                       -- applied | discarded
 );
 CREATE TABLE IF NOT EXISTS finds(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,6 +158,11 @@ class Store:
         columns = [r["name"] for r in self.db.execute("PRAGMA table_info(reasons)")]
         if "source" not in [r["name"] for r in self.db.execute("PRAGMA table_info(requests)")]:
             self.db.execute("ALTER TABLE requests ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        if "settled_at" not in [r["name"] for r in self.db.execute("PRAGMA table_info(hunts)")]:
+            self.db.execute("ALTER TABLE hunts ADD COLUMN settled_at TEXT")
+            self.db.execute("ALTER TABLE hunts ADD COLUMN settled TEXT")
+            # 점수가 바로 쌓이던 예전 판은 이미 끝난 것으로 본다.
+            self.db.execute("UPDATE hunts SET settled_at=COALESCE(ended_at, ends_at), settled='applied'")
         if "sort" not in columns:
             self.db.execute("ALTER TABLE reasons ADD COLUMN sort INTEGER NOT NULL DEFAULT 0")
         with self._tx():
@@ -479,9 +486,14 @@ class Store:
         with self._tx():
             if self.hunt():
                 raise RuleError("지금 보물찾기를 하고 있어요.")
+            if self.review():
+                raise RuleError("지난 보물찾기 점수를 먼저 확인해 주세요.")
             now = self.clock()
             # 시간이 다 돼서 저절로 끝난 판은 끝난 것으로 적어 둔다.
             self.db.execute("UPDATE hunts SET ended_at=ends_at WHERE practice=? AND ended_at IS NULL", (self.practice,))
+            # 점수가 없는 판은 확인할 것이 없으니 끝난 것으로 적어 둔다.
+            self.db.execute("UPDATE hunts SET settled_at=?, settled='discarded' WHERE practice=? AND settled_at IS NULL",
+                            (self._stamp(), self.practice))
             ends = now + datetime.timedelta(minutes=minutes)
             cur = self.db.execute(
                 "INSERT INTO hunts(practice, started_by, started_at, ends_at) VALUES (?,?,?,?)",
@@ -564,6 +576,7 @@ class Store:
         rows = self._rows(
             "SELECT f.id, f.hunt_id, f.treasure, f.scanned_at, f.owner, f.device FROM finds f "
             "WHERE f.practice=? AND f.child IS NULL "
+            "AND f.hunt_id IN (SELECT id FROM hunts WHERE settled_at IS NULL) "
             "AND NOT EXISTS (SELECT 1 FROM finds g WHERE g.hunt_id=f.hunt_id AND g.treasure=f.treasure AND g.child=?) "
             "ORDER BY f.id", (self.practice, child))
         mine = []
@@ -608,14 +621,57 @@ class Store:
                 raise RuleError("이 보물은 벌써 열었어요.")
             if find["device"] and not other:
                 self.db.execute("INSERT OR REPLACE INTO devices(device, child) VALUES (?,?)", (find["device"], child))
+            hunt = self.db.execute("SELECT settled_at FROM hunts WHERE id=?", (find["hunt_id"],)).fetchone()
+            if hunt is None or hunt["settled_at"]:
+                raise RuleError("이 보물찾기는 점수 확인이 끝났어요.")
             points = self.roll()
-            now = _now()
-            cur = self.db.execute(
-                "INSERT INTO ledger(practice, child, points, kind, reason, actor, created_at) VALUES (?,?,?,?,?,?,?)",
-                (self.practice, child, points, "give", reason, "treasure", now))
-            self.db.execute("UPDATE finds SET child=?, points=?, opened_at=?, ledger_id=? WHERE id=?",
-                            (child, points, now, cur.lastrowid, find_id))
-            return {"points": points, "balance": self.balance(child), "reason": reason, "treasure": find["treasure"]}
+            # 점수는 여기서 통장에 넣지 않는다. 아빠가 끝내기 뒤에 확인하고 적용할 때 쌓인다.
+            self.db.execute("UPDATE finds SET child=?, points=?, opened_at=? WHERE id=?",
+                            (child, points, _now(), find_id))
+            return {"points": points, "reason": reason, "treasure": find["treasure"], "hunt_id": find["hunt_id"]}
+
+    def tally(self, hunt_id):
+        """한 판에서 아이마다 연 상자 수와 점수 합."""
+        return self._rows(
+            "SELECT child, COUNT(*) AS count, SUM(points) AS points FROM finds "
+            "WHERE hunt_id=? AND child IS NOT NULL GROUP BY child ORDER BY child", (hunt_id,))
+
+    def review(self):
+        """끝났는데 아빠가 아직 확인하지 않은 판. 연 상자가 하나도 없으면 확인할 것이 없으니 None."""
+        if self.hunt():
+            return None
+        hunt = self.latest_hunt()
+        if hunt is None or hunt["settled_at"]:
+            return None
+        sums = self.tally(hunt["id"])
+        unopened = self._one("SELECT COUNT(*) FROM finds WHERE hunt_id=? AND child IS NULL", (hunt["id"],))
+        if not sums and not unopened:
+            return None
+        return {"hunt_id": hunt["id"], "children": sums, "unopened": unopened}
+
+    def settle_hunt(self, actor, apply):
+        """아빠가 끝낸 판의 점수를 확인한 뒤 통장에 적용(apply=True)하거나 적용하지 않는다."""
+        with self._tx():
+            if self.hunt():
+                raise RuleError("보물찾기가 아직 끝나지 않았어요. 먼저 끝내기를 눌러 주세요.")
+            hunt = self.latest_hunt()
+            if hunt is None or hunt["settled_at"]:
+                raise RuleError("확인할 보물찾기 점수가 없어요.")
+            given = []
+            if apply:
+                for row in self.tally(hunt["id"]):
+                    if row["points"]:
+                        reason = f"🗺️ 보물찾기 (보물 {row['count']}개)"
+                        cur = self.db.execute(
+                            "INSERT INTO ledger(practice, child, points, kind, reason, actor, created_at) VALUES (?,?,?,?,?,?,?)",
+                            (self.practice, row["child"], row["points"], "give", reason, actor, _now()))
+                        self.db.execute("UPDATE finds SET ledger_id=? WHERE hunt_id=? AND child=?",
+                                        (cur.lastrowid, hunt["id"], row["child"]))
+                        given.append({"child": row["child"], "points": row["points"], "reason": reason,
+                                      "balance": self.balance(row["child"])})
+            self.db.execute("UPDATE hunts SET settled_at=?, settled=? WHERE id=?",
+                            (self._stamp(), "applied" if apply else "discarded", hunt["id"]))
+            return given
 
     def device_count(self):
         return self._one("SELECT COUNT(*) FROM devices")

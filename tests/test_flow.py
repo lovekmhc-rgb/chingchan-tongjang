@@ -551,14 +551,18 @@ def test_treasure_hunt(tmp):
         probe.clock = store.clock; probe.roll = store.roll
         probe.start_hunt("dad", 30)
         found = probe.record_scan("별", "x", iso(1), owner="kid1")
-        ok(probe.open_box("kid1", found["id"], "별")["points"] == want and probe.balance("kid1") == want,
-           f"상자에서 {want}점이 나오면 통장에 {want}점이 쌓인다")
+        ok(probe.open_box("kid1", found["id"], "별")["points"] == want and probe.balance("kid1") == 0,
+           f"상자에서 {want}점이 나와도 끝내기 확인 전에는 통장에 안 들어간다")
+        probe.end_hunt()
+        ok(probe.review()["children"][0]["points"] == want, "끝내면 확인할 점수가 보인다")
+        probe.settle_hunt("dad", True)
+        ok(probe.balance("kid1") == want, f"아빠가 적용하면 통장에 {want}점이 쌓인다")
     from store import TREASURE_MAX, TREASURE_MIN
     store.roll = Store(str(Path(tmp) / "r.db")).roll
     rolls = {store.roll() for _ in range(300)}
     ok(rolls == set(range(TREASURE_MIN, TREASURE_MAX + 1)), "뽑는 점수는 1~3점 안에서 골고루 나온다")
     result = store.open_box("kid1", box["id"], "⭐ 별 보물")
-    ok(TREASURE_MIN <= result["points"] <= TREASURE_MAX and store.balance("kid1") == result["points"], "연 상자의 점수가 통장에 쌓인다")
+    ok(TREASURE_MIN <= result["points"] <= TREASURE_MAX and store.balance("kid1") == 0, "연 상자의 점수는 아직 통장에 안 쌓인다")
     ok(fails(store.open_box, "kid1", box["id"], "x"), "한 번 연 상자는 다시 열 수 없다")
     ok(store.opened("kid1", store.latest_hunt()["id"]) == ["별"], "이 아이가 연 보물이 기록된다")
     ok(len(store.boxes("kid1")) == 1, "열고 나면 남은 상자는 하나다")
@@ -570,7 +574,17 @@ def test_treasure_hunt(tmp):
     now[0] = base + datetime.timedelta(hours=26)
     ok(store.boxes("kid2") == [], "하루가 지난 상자는 사라진다")
     ok(fails(store.open_box, "kid2", store.finds(store.latest_hunt()["id"])[-1]["id"], "x"), "하루가 지난 상자는 열 수 없다")
+    rev = store.review()
+    ok(rev is not None and [r["child"] for r in rev["children"]] == ["kid1"] and rev["unopened"] == 1,
+       "끝난 판은 아빠 확인을 기다린다 (연 아이, 안 연 상자 수)")
+    ok(fails(store.start_hunt, "dad", 10), "점수를 확인하기 전에는 새 보물찾기를 시작할 수 없다")
+    expected = rev["children"][0]["points"]
+    ok(store.settle_hunt("dad", True)[0]["points"] == expected and store.balance("kid1") == expected,
+       "적용하면 연 상자 점수의 합이 통장에 쌓인다")
+    ok(store.review() is None and fails(store.settle_hunt, "dad", True), "한 번 적용한 판은 다시 적용할 수 없다")
+    ok(len(store.boxes("kid2")) == 0, "적용한 판의 안 연 상자는 사라진다")
     store.start_hunt("dad", 10)
+    ok(fails(store.settle_hunt, "dad", True), "하는 중에는 점수를 적용할 수 없다")
     ok(store.end_hunt() and store.hunt() is None, "아빠가 일찍 끝낼 수 있다")
     ok(fails(store.end_hunt), "하는 보물찾기가 없으면 끝낼 수도 없다")
     # 누구 폰인지 모를 때: 처음 상자를 연 아이의 폰으로 기억한다
@@ -588,7 +602,7 @@ def test_treasure_hunt(tmp):
     store.forget_devices()
     ok(store.device_count() == 0, "기억을 지울 수 있다")
     store.clear_practice()
-    ok(store.latest_hunt() is None and store.finds(1) == [] and store.balance("kid2") == 0, "연습 기록을 지우면 보물찾기도 지워진다")
+    ok(store.latest_hunt() is None and store.finds(1) == [] and store.balance("kid2") == 0 and store.balance("kid1") == 0, "연습 기록을 지우면 보물찾기도 지워진다")
 
     print("    서버로 눌러 보기")
     opts = {"members": MEMBERS, "practice_mode": True}
@@ -610,16 +624,50 @@ def test_treasure_hunt(tmp):
         ok(kid2.call("/api/hunt/open", {"find": find["id"]})[0] == 400, "둘째는 첫째 상자를 열 수 없다")
         code, data = kid1.call("/api/hunt/open", {"find": find["id"]})
         pts = data["result"]["points"]
-        ok(code == 200 and 1 <= pts <= 3 and bal(data["state"], "kid1")["balance"] == pts, "첫째가 상자를 열면 1~3점이 쌓인다")
+        ok(code == 200 and 1 <= pts <= 3 and bal(data["state"], "kid1")["balance"] == 0, "첫째가 상자를 열면 1~3점이 나오지만 아직 통장에는 안 들어간다")
+        ok(data["state"]["hunt"]["pending_points"] == pts, "아이 화면에 모은 점수가 보인다")
         ok(kid1.call("/api/hunt/open", {"find": find["id"]})[0] == 400, "같은 상자는 두 번 못 연다")
         ok(any(f["child"] == "kid1" and f["points"] == pts for f in dad.state()["hunt"]["finds"]), "아빠 화면에 누가 몇 점 받았는지 보인다")
-        ok(any(h["actor"] == "treasure" for h in kid1.state()["history"]), "점수 일기에 보물 상자가 남는다")
         ok(kid1.state()["hunt"]["misses"] == [], "아직 이미 찾은 보물을 또 찍은 적이 없다")
         dad.call("/api/dev/scan", {"treasure": "별", "device": "p1", "owner": "kid1"})
         miss = kid1.state()["hunt"]["misses"]
         ok(len(miss) == 1 and miss[0]["treasure"] == "별", "이미 연 보물을 또 찍으면 '이미 찾았어요' 알림이 생긴다")
         ok(kid2.state()["hunt"]["misses"] == [], "다른 아이에게는 보이지 않는다")
+        ok(not kid1.state()["hunt"]["all_found"], "보물을 다 찾기 전에는 다 찾았다고 하지 않는다")
+        total = pts
+        for tag in ("하트", "동그라미"):
+            f = dad.call("/api/dev/scan", {"treasure": tag, "device": "p1", "owner": "kid1"})[1]["find"]
+            res = kid1.call("/api/hunt/open", {"find": f["id"]})[1]
+            total += res["result"]["points"]
+        ok(res["result"]["all_found"] is True and res["state"]["hunt"]["all_found"], "마지막 보물을 열면 모든 보물을 찾았다고 알려 준다")
+        ok(not kid2.state()["hunt"]["all_found"], "둘째는 아직 다 못 찾았다")
+        hp = dad.state()["hunt"]
+        ok(hp["complete"] == ["첫째"] and not hp["everyone"], "아빠 보물찾기 카드에 다 찾은 아이가 보인다")
+        _, out = dad.call("/api/dev/outbox")
+        ok("보물 상자를 열었어요" not in json.dumps(out, ensure_ascii=False) and "이미 찾은 보물" not in json.dumps(out, ensure_ascii=False),
+           "찾을 때마다 폰 알림은 가지 않는다")
+        _, out = dad.call("/api/dev/outbox")
+        text = json.dumps(out, ensure_ascii=False)
+        ok("다 찾았어요. 끝내기" not in text, "첫째만 다 찾았을 때는 부모님께 아직 안 알린다")
+        for tag in ("별", "하트", "동그라미"):
+            f = dad.call("/api/dev/scan", {"treasure": tag, "device": "p2", "owner": "kid2"})[1]["find"]
+            kid2.call("/api/hunt/open", {"find": f["id"]})
+        _, out = dad.call("/api/dev/outbox")
+        ok("다 찾았어요. 끝내기" in json.dumps(out, ensure_ascii=False), "아이들이 모두 다 찾으면 부모님께 알린다")
+        ok(dad.state()["hunt"]["everyone"] is True, "아빠 카드에 모두 다 찾았다고 보인다")
+        ok(kid1.call("/api/hunt/settle", {"apply": True})[0] == 403, "아이는 점수를 적용할 수 없다")
+        ok(dad.call("/api/hunt/settle", {"apply": True})[0] == 400, "끝내기 전에는 점수를 적용할 수 없다")
         ok(dad.call("/api/hunt/end", {})[0] == 200 and not kid1.state()["hunt"]["active"], "아빠가 끝내면 아이 화면에서도 꺼진다")
+        st = dad.state()["hunt"]
+        ok(st["review"] and st["review"]["children"][0]["points"] == total and st["review"]["children"][0]["count"] == 3,
+           "끝내면 아빠 화면에 아이별 점수가 확인용으로 보인다")
+        ok(kid1.state()["hunt"]["waiting"] and bal(kid1.state(), "kid1")["balance"] == 0, "적용 전에는 통장이 그대로다")
+        ok(dad.call("/api/hunt/start", {"minutes": 10})[0] == 400, "확인 전에는 새 보물찾기를 시작할 수 없다")
+        code, data = dad.call("/api/hunt/settle", {"apply": True})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == total, "적용하면 통장에 합계가 쌓인다")
+        ok(any(h["reason"].startswith("🗺️ 보물찾기") for h in kid1.state()["history"]), "점수 일기에 보물찾기가 한 줄로 남는다")
+        ok(dad.call("/api/hunt/settle", {"apply": True})[0] == 400, "두 번 적용할 수 없다")
+        ok(dad.call("/api/hunt/start", {"minutes": 10})[0] == 200 and dad.call("/api/hunt/end", {})[0] == 200, "확인이 끝나면 새로 시작할 수 있다")
         ok(dad.call("/api/hunt/forget", {})[0] == 200, "기억 지우기가 된다")
     finally:
         proc.kill()

@@ -294,11 +294,7 @@ def note_miss(who, treasure):
     _miss_id[0] += 1
     MISSES.append({"id": _miss_id[0], "child": who["id"], "treasure": treasure["tag"]})
     del MISSES[:-20]
-    try:
-        HOME.notify(who["notify"], ("[연습] " if STORE.practice else "") + MESSAGES["treasure_again"]["title"],
-                    MESSAGES["treasure_again"]["body"].format(name=treasure["name"]))
-    except Exception as err:
-        log(f"[알림] 실패: {err!r}")
+    # 폰 알림은 보내지 않는다. 앱이 열려 있으면 화면에 나온다.
 
 
 def handle_scan(tag, scanned_at, device):
@@ -323,10 +319,8 @@ def handle_scan(tag, scanned_at, device):
     treasure = TREASURE_BY_TAG[tag]
     log(f"[보물] {treasure['name']} 상자가 생겼어요 (찍은 사람: {who['name'] if who else '아직 몰라요'})")
     try:
-        if who:
-            title, body = MESSAGES["treasure_found"]["title"], MESSAGES["treasure_found"]["body"]
-            HOME.notify(who["notify"], ("[연습] " if STORE.practice else "") + title, body)
-        else:
+        # 찾을 때마다 폰 알림을 보내지 않는다. (모든 보물을 찾았을 때만 알려 준다)
+        if not who:
             log("[보물] 누구 폰인지 몰라요. 설정의 notify 가 폰 이름과 맞는지 확인해 주세요.")
         HOME.fire({"action": "treasure_found", "treasure": treasure["name"], "child_id": who["id"] if who else "",
                    "practice": bool(STORE.practice)})
@@ -374,7 +368,7 @@ def sensor_loop():
 # 화면에 내려 줄 상태
 # ---------------------------------------------------------------------------
 def hunt_state(me):
-    """보물찾기 화면에 필요한 것. 엄마 아빠는 시작/끝 단추와 찍힌 기록, 아이는 열어 볼 상자."""
+    """보물찾기 화면에 필요한 것. 엄마 아빠는 시작/끝 단추와 점수 확인, 아이는 열어 볼 상자."""
     active = STORE.hunt()
     latest = active or STORE.latest_hunt()
     info = {
@@ -385,13 +379,27 @@ def hunt_state(me):
         "longest": HUNT_LONGEST,
         "treasures": TREASURES,
     }
+    review = STORE.review()
+    # 아직 통장에 들어가기 전인 판 (진행 중이거나 아빠 확인을 기다리는 중)
+    open_hunt = latest if latest and not latest["settled_at"] else None
     if me["role"] == "parent":
         info["finds"] = STORE.finds(latest["id"]) if latest else []
         info["devices"] = STORE.device_count()
+        info["review"] = review
+        info["tally"] = STORE.tally(open_hunt["id"]) if open_hunt else []
+        info["total"] = len(TREASURES)
+        done = {k["id"]: len(STORE.opened(k["id"], open_hunt["id"])) >= len(TREASURES) for k in children()} if open_hunt else {}
+        info["complete"] = [k["name"] for k in children() if done.get(k["id"])]      # 모든 보물을 찾은 아이
+        info["everyone"] = bool(done) and all(done.values())
     else:
         info["boxes"] = STORE.boxes(me["id"])
-        info["opened"] = STORE.opened(me["id"], latest["id"]) if latest else []
+        opened = STORE.opened(me["id"], latest["id"]) if latest else []
+        info["opened"] = opened if open_hunt else []
         info["misses"] = [m for m in MISSES if m["child"] == me["id"]][-3:]   # 이미 찾은 걸 또 찍음
+        mine = next((r for r in STORE.tally(open_hunt["id"]) if r["child"] == me["id"]), None) if open_hunt else None
+        info["pending_points"] = mine["points"] if mine else 0       # 아빠가 확인하면 통장에 들어갈 점수
+        info["all_found"] = bool(open_hunt) and len(info["opened"]) >= len(TREASURES)
+        info["waiting"] = bool(review)                                # 끝났고 아빠 확인을 기다리는 중
     return info
 
 
@@ -677,8 +685,33 @@ def api_hunt_open(me, data):
     treasure = TREASURE_BY_TAG.get(box["treasure"], {"name": box["treasure"], "emoji": "🎁"})
     reason = f"{treasure['emoji']} {treasure['name']}"
     result = STORE.open_box(me["id"], box["id"], reason)
-    announce("treasure", me, {"name": "보물 상자"}, result["points"], reason, balance=result["balance"])
+    HOME.fire({"action": "treasure", "child_id": me["id"], "child": me["name"], "points": result["points"],
+               "reason": reason, "practice": bool(STORE.practice)})   # 알림 없이 이벤트만 (자동화용)
+    # 모든 보물을 찾았는지: 그 아이가 다 찾았을 때, 그리고 아이들 모두가 다 찾았을 때 알려 준다.
+    result["all_found"] = len(STORE.opened(me["id"], result["hunt_id"])) >= len(TREASURES)
+    if result["all_found"]:
+        text = MESSAGES["treasure_all_child"]
+        HOME.notify(me["notify"], ("[연습] " if STORE.practice else "") + text["title"], text["body"])
+        everyone = all(len(STORE.opened(k["id"], result["hunt_id"])) >= len(TREASURES) for k in children())
+        if everyone:
+            names = " · ".join(k["name"] for k in children())
+            text = MESSAGES["treasure_all_done"]
+            for parent in parents():
+                HOME.notify(parent["notify"], ("[연습] " if STORE.practice else "") + text["title"],
+                            text["body"].format(names=names))
+            HOME.fire({"action": "treasure_all_done", "practice": bool(STORE.practice), "children": names})
     return result
+
+
+def api_hunt_settle(me, data):
+    """끝난 보물찾기의 점수를 확인한 뒤 통장에 적용한다 (apply=false 면 적용하지 않고 닫는다)."""
+    apply = data.get("apply") is True
+    given = STORE.settle_hunt(me["id"], apply)
+    for row in given:
+        kid = BY_ID.get(row["child"])
+        if kid:
+            announce("give", kid, me, row["points"], row["reason"], balance=row["balance"])
+    return {"given": given}
 
 
 ROUTES = {
@@ -691,6 +724,7 @@ ROUTES = {
     "/api/practice/clear": ("parent", api_practice_clear),
     "/api/hunt/start": ("parent", api_hunt_start),
     "/api/hunt/end": ("parent", api_hunt_end),
+    "/api/hunt/settle": ("parent", api_hunt_settle),
     "/api/hunt/forget": ("parent", api_hunt_forget),
     "/api/request": ("child", api_request),
     "/api/cancel": ("child", api_cancel),

@@ -163,7 +163,14 @@ function treasureOf(tag) {
   return (state.hunt.treasures || []).find((t) => t.tag === tag) || { tag, name: tag, emoji: "🎁" };
 }
 
-// 엄마 아빠: 시작/끝 단추와 이번 판에서 찍힌 기록
+// 엄마 아빠: 시작/끝 단추, 끝난 뒤 점수 확인, 이번 판에서 찍힌 기록
+function tallyList(rows) {
+  if (!rows.length) return el("p", { class: "muted" }, "아직 연 상자가 없어요.");
+  return el("ul", { class: "list" }, rows.map((r) => el("li", {},
+    el("span", { class: "what" }, nameOf(r.child) + " · 보물 " + r.count + "개"),
+    el("span", { class: "plus" }, "+" + r.points + "점 (" + won(r.points) + ")"))));
+}
+
 function huntParent() {
   const h = state.hunt;
   if (!form.hunt.minutes) form.hunt.minutes = h.default_minutes;
@@ -173,15 +180,36 @@ function huntParent() {
     status.textContent = "🗺️ 보물찾기 중! 남은 시간 " + clock(huntLeft());
     if (huntLeft() === 0 && !huntExpired) { huntExpired = true; refresh(); }
   };
-  const control = h.active
-    ? [status, el("div", { class: "row" },
-        el("button", { type: "button", onclick: () => act("api/hunt/end", {}, "보물찾기를 끝냈어요.") }, "여기서 끝내기"))]
-    : [el("p", { class: "muted" }, "시작을 누르면 아이들 폰에 알림이 가고, 그때부터 스티커를 찍으면 상자가 생겨요."),
-       el("div", { class: "row" }, stepper(form.hunt, "minutes", h.shortest, h.longest, "분"),
-         el("button", {
-           type: "button", class: "primary",
-           onclick: () => act("api/hunt/start", { minutes: form.hunt.minutes }, "보물찾기를 시작했어요!"),
-         }, "보물찾기 시작!"))];
+  const banner = h.everyone
+    ? el("p", { class: "label allfound" }, "🎉 " + h.complete.join("·") + " 모두 모든 보물을 다 찾았어요!")
+    : (h.complete.length ? el("p", { class: "label allfound" }, "🎉 " + h.complete.join("·") + "은(는) 모든 보물을 다 찾았어요!") : null);
+  let control;
+  if (h.active) {
+    control = [status, el("p", { class: "label custom" }, "지금까지 연 상자 (보물 " + h.total + "개)"), tallyList(h.tally),
+      el("div", { class: "row" },
+        el("button", { type: "button", onclick: () => act("api/hunt/end", {}, "보물찾기를 끝냈어요. 점수를 확인해 주세요.") }, "끝내기"))];
+  } else if (h.review) {
+    const r = h.review;
+    control = [el("p", { class: "label" }, "보물찾기가 끝났어요. 점수를 확인해 주세요!"),
+      tallyList(r.children),
+      r.unopened ? el("p", { class: "muted" }, "아직 안 연 상자 " + r.unopened + "개는 적용하면 사라져요.") : null,
+      el("div", { class: "row" },
+        el("button", {
+          type: "button", class: "primary",
+          onclick: () => act("api/hunt/settle", { apply: true }, "점수를 통장에 넣었어요!"),
+        }, "이대로 적용하기"),
+        el("button", {
+          type: "button",
+          onclick: () => { if (confirm("점수를 통장에 넣지 않고 닫을까요?")) act("api/hunt/settle", { apply: false }, "적용하지 않고 닫았어요."); },
+        }, "적용 안 하기"))];
+  } else {
+    control = [el("p", { class: "muted" }, "시작을 누르면 아이들 폰에 알림이 가고, 그때부터 스티커를 찍으면 상자가 생겨요. 점수는 끝내기를 누른 뒤 확인하고 적용해요."),
+      el("div", { class: "row" }, stepper(form.hunt, "minutes", h.shortest, h.longest, "분"),
+        el("button", {
+          type: "button", class: "primary",
+          onclick: () => act("api/hunt/start", { minutes: form.hunt.minutes }, "보물찾기를 시작했어요!"),
+        }, "보물찾기 시작!"))];
+  }
   tickers.hunt();
   const rows = h.finds.map((f) => {
     const t = treasureOf(f.treasure);
@@ -191,6 +219,7 @@ function huntParent() {
       f.opened_at ? el("span", { class: "plus" }, "+" + f.points + "점") : el("span", { class: "muted" }, "상자를 아직 안 열었어요"));
   });
   return [
+    banner,
     ...control,
     el("p", { class: "label custom" }, "이번 판에서 찍은 스티커"),
     rows.length ? el("ul", { class: "list" }, rows) : el("p", { class: "muted" }, "아직 없어요."),
@@ -204,7 +233,6 @@ function huntParent() {
 // 아이: 남은 시간, 찾은 보물, 열어 볼 상자
 function huntChild() {
   const h = state.hunt;
-  if (!h.active && !h.boxes.length) return null;
   const status = el("p", { class: "label" });
   tickers.hunt = () => {
     if (!h.active) return;
@@ -222,11 +250,45 @@ function huntChild() {
       "🎁 " + t.emoji + " " + t.name + " 상자 열기");
   });
   return [
-    h.active ? status : el("p", { class: "label" }, "보물찾기가 끝났어요. 찾은 상자를 열어 봐요!"),
+    h.all_found ? el("p", { class: "label allfound" }, "🎉 모든 보물을 찾았어요! 대단해요!") : null,
+    h.active ? status : el("p", { class: "label" }, h.waiting ? "보물찾기가 끝났어요. 아빠가 점수를 확인하고 있어요!" : "보물찾기가 끝났어요. 찾은 상자를 열어 봐요!"),
     el("div", { class: "row" }, chips),
+    h.pending_points ? el("p", { class: "muted" }, "모은 점수 " + h.pending_points + "점 · 아빠가 확인하면 통장에 들어가요") : null,
     boxes.length ? el("div", { class: "boxes" }, boxes)
-      : el("p", { class: "muted" }, h.active ? "숨은 스티커에 폰을 대 보세요. 찾으면 상자가 와요!" : "열 상자가 없어요."),
+      : (h.active && !h.all_found ? el("p", { class: "muted" }, "숨은 스티커에 폰을 대 보세요. 찾으면 상자가 와요!") : null),
   ];
+}
+
+async function openBox(findId) {
+  try {
+    const data = await api("api/hunt/open", { find: findId });
+    state = data.state; render();
+    showBox(data.result, treasureOf(data.result.treasure));
+  } catch (err) {
+    toast(err.message, true);
+    refresh();
+  }
+}
+
+// 상자가 흔들리다가 "펑!" 하고 열리며 점수가 나온다.
+function showBox(result, treasure) {
+  const chest = el("div", { class: "chest shake", ariaHidden: "true" }, "🎁");
+  const text = el("p", { class: "boxtext" }, "두근두근…");
+  const close = el("button", { type: "button", class: "primary", hidden: true, onclick: () => layer.remove() }, "좋아요!");
+  const layer = el("div", { class: "boxlayer", role: "dialog", ariaModal: "true", ariaLabel: "보물 상자" },
+    el("div", { class: "boxstage" }, chest, text, close));
+  document.body.append(layer);
+  setTimeout(() => {
+    chest.className = "chest pop";
+    chest.textContent = treasure.emoji;
+    text.replaceChildren(el("span", { class: "boxpoints" }, "+" + result.points + "점!"),
+      el("br"), treasure.name + "에서 나왔어요",
+      el("br"), el("small", {}, "아빠가 확인하면 통장에 들어가요"),
+      result.all_found ? el("br") : null,
+      result.all_found ? el("span", { class: "allfound" }, "🎉 모든 보물을 다 찾았어요!") : null);
+    close.hidden = false;
+    close.focus();
+  }, 1200);
 }
 
 // 이미 찾은 보물을 또 찍으면 안타까운 표정이 나온다.
@@ -381,7 +443,7 @@ function renderParent() {
     });
 
   const hp = state.hunt;
-  section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices }, huntParent);
+  section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices, r: hp.review, t: hp.tally, c: hp.complete }, huntParent);
 
   section("pending", "아이들이 기다려요", state.pending, () => {
     if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 게 없어요.");
@@ -489,8 +551,8 @@ function renderChild() {
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
   const hc = state.hunt;
-  section("hunt", "보물찾기", { a: hc.active, b: hc.boxes, o: hc.opened }, huntChild);
-  if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length);
+  section("hunt", "보물찾기", { a: hc.active, b: hc.boxes, o: hc.opened, p: hc.pending_points, w: hc.waiting, f: hc.all_found }, huntChild);
+  if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length || hc.waiting || hc.pending_points);
   autoOpen(hc.boxes);
   checkMisses(hc.misses || []);
 
