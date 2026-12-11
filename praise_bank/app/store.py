@@ -555,7 +555,8 @@ class Store:
             other = r["owner"] or self._device_child(r["device"])
             if other and other != child:
                 continue
-            mine.append({"id": r["id"], "treasure": r["treasure"], "scanned_at": r["scanned_at"]})
+            # mine: 이 아이 폰으로 찍은 게 확실한 상자 (앱이 알아서 열어 줘도 되는 것)
+            mine.append({"id": r["id"], "treasure": r["treasure"], "scanned_at": r["scanned_at"], "mine": bool(other)})
         return mine
 
     def opened(self, child, hunt_id):

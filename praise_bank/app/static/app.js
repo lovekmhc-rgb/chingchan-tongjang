@@ -228,6 +228,15 @@ function huntChild() {
   ];
 }
 
+// 내 폰으로 찍은 게 확실한 상자는 버튼을 누르지 않아도 바로 열어 준다.
+let opening = false;
+function autoOpen(boxes) {
+  const box = boxes.find((b) => b.mine);
+  if (!box || opening || document.hidden || document.querySelector(".boxlayer")) return;
+  opening = true;
+  openBox(box.id).finally(() => { opening = false; });
+}
+
 async function openBox(findId) {
   try {
     const data = await api("api/hunt/open", { find: findId });
@@ -460,6 +469,7 @@ function renderChild() {
   const hc = state.hunt;
   section("hunt", "보물찾기", { a: hc.active, b: hc.boxes, o: hc.opened }, huntChild);
   if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length);
+  autoOpen(hc.boxes);
 
   section("ask", "점수 주세요!", { reasons: state.reasons }, () => {
     const a = form.ask;

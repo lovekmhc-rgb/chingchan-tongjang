@@ -606,6 +606,7 @@ def test_treasure_hunt(tmp):
         find = data["find"]
         ok(code == 200 and find is not None, "첫째 폰으로 찍으면 상자가 생긴다")
         ok(len(kid1.state()["hunt"]["boxes"]) == 1 and kid2.state()["hunt"]["boxes"] == [], "상자는 첫째 화면에만 보인다")
+        ok(kid1.state()["hunt"]["boxes"][0]["mine"] is True, "내 폰으로 찍은 게 확실한 상자는 바로 열어도 된다고 표시된다")
         ok(kid2.call("/api/hunt/open", {"find": find["id"]})[0] == 400, "둘째는 첫째 상자를 열 수 없다")
         code, data = kid1.call("/api/hunt/open", {"find": find["id"]})
         pts = data["result"]["points"]

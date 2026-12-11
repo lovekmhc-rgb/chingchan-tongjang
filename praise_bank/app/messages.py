@@ -60,8 +60,8 @@ MESSAGES = {
     },
     "treasure_found": {
         "to": "child",
-        "title": "🎁 보물 상자가 왔어요!",
-        "body": "칭찬통장을 열어서 상자를 열어 보세요.",
+        "title": "🎁 보물을 찾았어요!",
+        "body": "눌러서 보물 상자를 열어 봐요!",
     },
     "hunt_start": {
         "to": "children",

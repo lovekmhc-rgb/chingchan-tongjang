@@ -273,12 +273,14 @@ def device_member(device):
     if hit and time.time() - hit[1] < (3600 if hit[0] else 60):
         return BY_ID.get(hit[0])
     found = ""
-    name = HOME.template("{{ device_attr('%s', 'name') or '' }}" % device)
-    if name:
-        for member in MEMBERS:
-            service = member["notify"].removeprefix("notify.").removeprefix("mobile_app_")
-            if service and _slug(service) == _slug(name):
-                found = member["id"]
+    # 그 폰에 딸린 HA 항목 이름들 (예: device_tracker.harupon, sensor.harupon_battery_level).
+    # 설정의 notify 이름(mobile_app_harupon)의 끝부분과 맞으면 그 사람의 폰이다.
+    names = HOME.template("{{ device_entities('%s') | join(',') }}" % device)
+    objects = [n.split(".", 1)[-1] for n in names.split(",") if n]
+    for member in MEMBERS:
+        service = _slug(member["notify"].removeprefix("notify.").removeprefix("mobile_app_"))
+        if service and any(_slug(o) == service or _slug(o).startswith(service + "_") for o in objects):
+            found = member["id"]
     _owner_cache[device] = (found, time.time())
     return BY_ID.get(found)
 
@@ -298,6 +300,8 @@ def handle_scan(tag, scanned_at, device):
         if who:
             title, body = MESSAGES["treasure_found"]["title"], MESSAGES["treasure_found"]["body"]
             HOME.notify(who["notify"], ("[연습] " if STORE.practice else "") + title, body)
+        else:
+            log("[보물] 누구 폰인지 몰라요. 설정의 notify 가 폰 이름과 맞는지 확인해 주세요.")
         HOME.fire({"action": "treasure_found", "treasure": treasure["name"], "child_id": who["id"] if who else "",
                    "practice": bool(STORE.practice)})
     except Exception as err:
