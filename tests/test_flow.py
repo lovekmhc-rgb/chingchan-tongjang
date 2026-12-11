@@ -614,6 +614,11 @@ def test_treasure_hunt(tmp):
         ok(kid1.call("/api/hunt/open", {"find": find["id"]})[0] == 400, "같은 상자는 두 번 못 연다")
         ok(any(f["child"] == "kid1" and f["points"] == pts for f in dad.state()["hunt"]["finds"]), "아빠 화면에 누가 몇 점 받았는지 보인다")
         ok(any(h["actor"] == "treasure" for h in kid1.state()["history"]), "점수 일기에 보물 상자가 남는다")
+        ok(kid1.state()["hunt"]["misses"] == [], "아직 이미 찾은 보물을 또 찍은 적이 없다")
+        dad.call("/api/dev/scan", {"treasure": "별", "device": "p1", "owner": "kid1"})
+        miss = kid1.state()["hunt"]["misses"]
+        ok(len(miss) == 1 and miss[0]["treasure"] == "별", "이미 연 보물을 또 찍으면 '이미 찾았어요' 알림이 생긴다")
+        ok(kid2.state()["hunt"]["misses"] == [], "다른 아이에게는 보이지 않는다")
         ok(dad.call("/api/hunt/end", {})[0] == 200 and not kid1.state()["hunt"]["active"], "아빠가 끝내면 아이 화면에서도 꺼진다")
         ok(dad.call("/api/hunt/forget", {})[0] == 200, "기억 지우기가 된다")
     finally:

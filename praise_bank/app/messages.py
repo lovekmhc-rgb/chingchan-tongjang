@@ -63,6 +63,11 @@ MESSAGES = {
         "title": "🎁 보물을 찾았어요!",
         "body": "눌러서 보물 상자를 열어 봐요!",
     },
+    "treasure_again": {
+        "to": "child",
+        "title": "😢 이미 찾은 보물이에요",
+        "body": "{name}은 벌써 열었어요. 다른 보물을 찾아 봐요!",
+    },
     "hunt_start": {
         "to": "children",
         "title": "🗺️ 보물찾기 시작!",

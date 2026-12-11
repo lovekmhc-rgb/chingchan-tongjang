@@ -7,6 +7,7 @@
   - PC 개발: `python server.py` → http://localhost:8099
            화면 위쪽에서 가족을 골라 바꿔 가며 써 볼 수 있다.
 """
+import datetime
 import json
 import socket
 import urllib.request
@@ -285,11 +286,36 @@ def device_member(device):
     return BY_ID.get(found)
 
 
+MISSES = []            # 이미 찾은 보물을 또 찍은 기록 [{id, child, treasure}] (메모리에만, 최근 20개)
+_miss_id = [0]
+
+
+def note_miss(who, treasure):
+    _miss_id[0] += 1
+    MISSES.append({"id": _miss_id[0], "child": who["id"], "treasure": treasure["tag"]})
+    del MISSES[:-20]
+    try:
+        HOME.notify(who["notify"], ("[연습] " if STORE.practice else "") + MESSAGES["treasure_again"]["title"],
+                    MESSAGES["treasure_again"]["body"].format(name=treasure["name"]))
+    except Exception as err:
+        log(f"[알림] 실패: {err!r}")
+
+
 def handle_scan(tag, scanned_at, device):
     """찍힌 신호 하나를 처리한다. 상자가 새로 생기면 그 아이에게 알린다."""
     who = device_member(device)
     if who and who["role"] == "parent":
         log(f"[보물] {who['name']} 폰으로 찍어서 상자를 만들지 않았어요: {tag}")
+        return None
+    if who and STORE.already(tag, device, scanned_at, owner=who["id"]):
+        # 방금 찍은 것만 알려 준다. (앱을 다시 켰을 때 옛 신호로 놀리지 않게)
+        try:
+            fresh = (STORE.clock() - datetime.datetime.fromisoformat(scanned_at)).total_seconds() < 30
+        except ValueError:
+            fresh = False
+        if fresh:
+            log(f"[보물] {who['name']}: 이미 찾은 보물이에요 ({tag})")
+            note_miss(who, TREASURE_BY_TAG[tag])
         return None
     find = STORE.record_scan(tag, device, scanned_at, owner=who["id"] if who else None)
     if find is None:
@@ -311,6 +337,7 @@ def handle_scan(tag, scanned_at, device):
 
 def hunt_loop():
     entities, refreshed = {}, 0.0      # 스티커 아이디 → HA 항목 이름(tag.xxx)
+    handled = set()                    # 이미 처리한 신호 (같은 신호를 2초마다 다시 처리하지 않게)
     while True:
         try:
             if STORE.hunt():
@@ -324,7 +351,10 @@ def hunt_loop():
                     state = HOME.get_json(f"/states/{entity}") if entity else None
                     if state and state.get("state") not in (None, "", "unknown", "unavailable"):
                         device = str((state.get("attributes") or {}).get("last_scanned_by_device_id") or "")
-                        handle_scan(treasure["tag"], state["state"], device)
+                        key = (treasure["tag"], state["state"], device)
+                        if key not in handled:
+                            handled.add(key)
+                            handle_scan(treasure["tag"], state["state"], device)
         except Exception as err:
             log(f"[보물] 확인 실패: {err!r}")
         time.sleep(HUNT_POLL)
@@ -361,6 +391,7 @@ def hunt_state(me):
     else:
         info["boxes"] = STORE.boxes(me["id"])
         info["opened"] = STORE.opened(me["id"], latest["id"]) if latest else []
+        info["misses"] = [m for m in MISSES if m["child"] == me["id"]][-3:]   # 이미 찾은 걸 또 찍음
     return info
 
 
@@ -527,8 +558,11 @@ class Handler(BaseHTTPRequestHandler):
                 if tag not in TREASURE_BY_TAG:
                     raise RuleError("없는 보물이에요.")
                 owner = BY_ID.get(data.get("owner"))
+                when = STORE.clock().isoformat()
+                if owner and owner["role"] != "parent" and STORE.already(tag, data.get("device") or "", when, owner["id"]):
+                    note_miss(owner, TREASURE_BY_TAG[tag])
                 find = None if (owner and owner["role"] == "parent") else STORE.record_scan(
-                    tag, data.get("device") or "", STORE.clock().isoformat(), owner["id"] if owner else None)
+                    tag, data.get("device") or "", when, owner["id"] if owner else None)
                 return self._json(200, {"ok": True, "find": find})
             me = self._me()
             if me is None:

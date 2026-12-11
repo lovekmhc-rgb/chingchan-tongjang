@@ -25,6 +25,7 @@ const form = {             // 입력하던 값은 화면이 다시 그려져도 
   hunt: { minutes: 30 },   // 보물찾기 시간(분)
 };
 let huntUntil = 0;         // 보물찾기가 끝나는 때 (남은 시간을 1초마다 다시 계산하려고)
+let lastMiss = null;       // 마지막으로 보여 준 "이미 찾은 보물" 번호 (처음 켤 때는 옛 것을 건너뜀)
 let huntExpired = false;   // 시간이 다 된 뒤 화면을 한 번만 새로 받으려고
 
 // ---------------------------------------------------------------- 도구
@@ -226,6 +227,27 @@ function huntChild() {
     boxes.length ? el("div", { class: "boxes" }, boxes)
       : el("p", { class: "muted" }, h.active ? "숨은 스티커에 폰을 대 보세요. 찾으면 상자가 와요!" : "열 상자가 없어요."),
   ];
+}
+
+// 이미 찾은 보물을 또 찍으면 안타까운 표정이 나온다.
+function checkMisses(misses) {
+  const newest = misses.length ? misses[misses.length - 1].id : 0;
+  if (lastMiss === null) { lastMiss = newest; return; }
+  if (newest <= lastMiss) return;
+  const miss = misses[misses.length - 1];
+  lastMiss = newest;
+  if (document.querySelector(".boxlayer")) return;
+  const treasure = treasureOf(miss.treasure);
+  const face = el("div", { class: "chest sad", ariaHidden: "true" }, "😢");
+  const close = el("button", { type: "button", class: "primary", onclick: () => layer.remove() }, "알겠어요");
+  const layer = el("div", { class: "boxlayer", role: "dialog", ariaModal: "true", ariaLabel: "이미 찾은 보물" },
+    el("div", { class: "boxstage" }, face,
+      el("p", { class: "boxtext" }, treasure.emoji + " " + treasure.name + "은 이미 찾았어요…",
+        el("br"), "다른 보물을 찾아 봐요!"),
+      close));
+  document.body.append(layer);
+  close.focus();
+  setTimeout(() => layer.remove(), 4000);
 }
 
 // 내 폰으로 찍은 게 확실한 상자는 버튼을 누르지 않아도 바로 열어 준다.
@@ -470,6 +492,7 @@ function renderChild() {
   section("hunt", "보물찾기", { a: hc.active, b: hc.boxes, o: hc.opened }, huntChild);
   if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length);
   autoOpen(hc.boxes);
+  checkMisses(hc.misses || []);
 
   section("ask", "점수 주세요!", { reasons: state.reasons }, () => {
     const a = form.ask;

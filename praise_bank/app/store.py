@@ -540,6 +540,24 @@ class Store:
                 return None      # 같은 신호를 두 번 받았다
             return {"id": cur.lastrowid, "hunt_id": hunt["id"], "treasure": treasure, "device": device, "owner": owner}
 
+    def already(self, treasure, device, scanned_at, owner=None):
+        """이 신호가 "이미 찾은 보물을 또 찍은 것"인지. (보물찾기 시간 안이고, 이 아이가 이미 상자를 받았을 때)"""
+        hunt = self.hunt()
+        if hunt is None:
+            return False
+        try:
+            when = _parse(scanned_at)
+        except (TypeError, ValueError):
+            return False
+        if not _parse(hunt["started_at"]) <= when <= _parse(hunt["ends_at"]):
+            return False
+        owner = owner or self._device_child(device)
+        if not owner:
+            return False
+        return self.db.execute(
+            "SELECT 1 FROM finds WHERE hunt_id=? AND treasure=? AND (owner=? OR child=?)",
+            (hunt["id"], treasure, owner, owner)).fetchone() is not None
+
     def boxes(self, child):
         """이 아이가 지금 열어 볼 수 있는 상자."""
         floor = self.clock() - datetime.timedelta(seconds=BOX_KEEP)
