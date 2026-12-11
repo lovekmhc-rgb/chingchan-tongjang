@@ -22,7 +22,10 @@ const form = {             // 입력하던 값은 화면이 다시 그려져도 
   exchange: { points: 1 },
   newReason: { label: "", points: 1, emoji: "" },
   editReason: null,        // 고치는 중인 항목 { id, label, points, emoji }
+  hunt: { minutes: 30 },   // 보물찾기 시간(분)
 };
+let huntUntil = 0;         // 보물찾기가 끝나는 때 (남은 시간을 1초마다 다시 계산하려고)
+let huntExpired = false;   // 시간이 다 된 뒤 화면을 한 번만 새로 받으려고
 
 // ---------------------------------------------------------------- 도구
 function el(tag, props, ...kids) {
@@ -106,7 +109,7 @@ function section(key, title, signature, build) {
   sec.node.replaceChildren(el("h2", {}, title), ...[build()].flat().filter((n) => n != null && n !== false));
 }
 
-function stepper(target, key, min, max) {
+function stepper(target, key, min, max, unit = "점") {
   const input = el("input", {
     type: "number", min, max, value: target[key], inputMode: "numeric",
     oninput: () => { target[key] = parseInt(input.value, 10) || 0; },
@@ -123,10 +126,10 @@ function stepper(target, key, min, max) {
     target[key] = next;
   };
   const node = el("span", { class: "row" },
-    el("button", { type: "button", onclick: () => bump(-1), ariaLabel: "1점 줄이기" }, "−"),
+    el("button", { type: "button", onclick: () => bump(-1), ariaLabel: "1" + unit + " 줄이기" }, "−"),
     input,
-    el("button", { type: "button", onclick: () => bump(1), ariaLabel: "1점 늘리기" }, "+"),
-    "점");
+    el("button", { type: "button", onclick: () => bump(1), ariaLabel: "1" + unit + " 늘리기" }, "+"),
+    unit);
   node.setValue = (value) => { input.value = value; target[key] = value; };
   return node;
 }
@@ -150,6 +153,108 @@ function historyList(showChild) {
       el("span", { class: "muted" }, (historyPage + 1) + " / " + pages),
       el("button", { type: "button", class: "small", disabled: historyPage === pages - 1, onclick: () => go(1) }, "뒤로 ▶")),
   ];
+}
+
+// ---------------------------------------------------------------- 보물찾기
+const huntLeft = () => Math.max(0, Math.ceil((huntUntil - Date.now()) / 1000));
+const clock = (seconds) => Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+function treasureOf(tag) {
+  return (state.hunt.treasures || []).find((t) => t.tag === tag) || { tag, name: tag, emoji: "🎁" };
+}
+
+// 엄마 아빠: 시작/끝 단추와 이번 판에서 찍힌 기록
+function huntParent() {
+  const h = state.hunt;
+  if (!form.hunt.minutes) form.hunt.minutes = h.default_minutes;
+  const status = el("p", { class: "label" });
+  tickers.hunt = () => {
+    if (!h.active) return;
+    status.textContent = "🗺️ 보물찾기 중! 남은 시간 " + clock(huntLeft());
+    if (huntLeft() === 0 && !huntExpired) { huntExpired = true; refresh(); }
+  };
+  const control = h.active
+    ? [status, el("div", { class: "row" },
+        el("button", { type: "button", onclick: () => act("api/hunt/end", {}, "보물찾기를 끝냈어요.") }, "여기서 끝내기"))]
+    : [el("p", { class: "muted" }, "시작을 누르면 아이들 폰에 알림이 가고, 그때부터 스티커를 찍으면 상자가 생겨요."),
+       el("div", { class: "row" }, stepper(form.hunt, "minutes", h.shortest, h.longest, "분"),
+         el("button", {
+           type: "button", class: "primary",
+           onclick: () => act("api/hunt/start", { minutes: form.hunt.minutes }, "보물찾기를 시작했어요!"),
+         }, "보물찾기 시작!"))];
+  tickers.hunt();
+  const rows = h.finds.map((f) => {
+    const t = treasureOf(f.treasure);
+    const who = f.child || f.owner;
+    return el("li", {},
+      el("span", { class: "what" }, t.emoji + " " + t.name + " · " + (who ? nameOf(who) : "누구인지 아직 몰라요")),
+      f.opened_at ? el("span", { class: "plus" }, "+" + f.points + "점") : el("span", { class: "muted" }, "상자를 아직 안 열었어요"));
+  });
+  return [
+    ...control,
+    el("p", { class: "label custom" }, "이번 판에서 찍은 스티커"),
+    rows.length ? el("ul", { class: "list" }, rows) : el("p", { class: "muted" }, "아직 없어요."),
+    h.devices > 0 && el("details", {},
+      el("summary", {}, "누구 폰인지 기억 (" + h.devices + "개)"),
+      el("p", { class: "muted" }, "처음 상자를 연 아이의 폰으로 기억해 둔 거예요. 잘못 기억했으면 지울 수 있어요."),
+      el("button", { type: "button", onclick: () => act("api/hunt/forget", {}, "기억을 지웠어요.") }, "기억 지우기")),
+  ];
+}
+
+// 아이: 남은 시간, 찾은 보물, 열어 볼 상자
+function huntChild() {
+  const h = state.hunt;
+  if (!h.active && !h.boxes.length) return null;
+  const status = el("p", { class: "label" });
+  tickers.hunt = () => {
+    if (!h.active) return;
+    status.textContent = "🗺️ 보물찾기 중! 남은 시간 " + clock(huntLeft());
+    if (huntLeft() === 0 && !huntExpired) { huntExpired = true; refresh(); }
+  };
+  tickers.hunt();
+  const chips = h.treasures.map((t) => {
+    const done = h.opened.includes(t.tag);
+    return el("span", { class: "chip" + (done ? " done" : "") }, (done ? "✅ " : "") + t.emoji + " " + t.name);
+  });
+  const boxes = h.boxes.map((b) => {
+    const t = treasureOf(b.treasure);
+    return el("button", { type: "button", class: "primary bigbox", onclick: () => openBox(b.id) },
+      "🎁 " + t.emoji + " " + t.name + " 상자 열기");
+  });
+  return [
+    h.active ? status : el("p", { class: "label" }, "보물찾기가 끝났어요. 찾은 상자를 열어 봐요!"),
+    el("div", { class: "row" }, chips),
+    boxes.length ? el("div", { class: "boxes" }, boxes)
+      : el("p", { class: "muted" }, h.active ? "숨은 스티커에 폰을 대 보세요. 찾으면 상자가 와요!" : "열 상자가 없어요."),
+  ];
+}
+
+async function openBox(findId) {
+  try {
+    const data = await api("api/hunt/open", { find: findId });
+    state = data.state; render();
+    showBox(data.result, treasureOf(data.result.treasure));
+  } catch (err) {
+    toast(err.message, true);
+    refresh();
+  }
+}
+
+// 상자가 흔들리다가 "펑!" 하고 열리며 점수가 나온다.
+function showBox(result, treasure) {
+  const chest = el("div", { class: "chest shake", ariaHidden: "true" }, "🎁");
+  const text = el("p", { class: "boxtext" }, "두근두근…");
+  const close = el("button", { type: "button", class: "primary", hidden: true, onclick: () => layer.remove() }, "좋아요!");
+  const layer = el("div", { class: "boxlayer", role: "dialog", ariaModal: "true", ariaLabel: "보물 상자" },
+    el("div", { class: "boxstage" }, chest, text, close));
+  document.body.append(layer);
+  setTimeout(() => {
+    chest.className = "chest pop";
+    chest.textContent = treasure.emoji;
+    text.replaceChildren(el("span", { class: "boxpoints" }, "+" + result.points + "점!"),
+      el("br"), treasure.name + "에서 나왔어요");
+    close.hidden = false;
+    close.focus();
+  }, 1200);
 }
 
 // ---------------------------------------------------------------- 엄마 아빠 화면
@@ -243,6 +348,9 @@ function renderParent() {
           }, "직접 써서 주기")),
       ];
     });
+
+  const hp = state.hunt;
+  section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices }, huntParent);
 
   section("pending", "아이들이 기다려요", state.pending, () => {
     if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 게 없어요.");
@@ -348,6 +456,10 @@ function renderChild() {
       el("div", { class: "points" }, me.balance + "점"),
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
+
+  const hc = state.hunt;
+  section("hunt", "보물찾기", { a: hc.active, b: hc.boxes, o: hc.opened }, huntChild);
+  if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length);
 
   section("ask", "점수 주세요!", { reasons: state.reasons }, () => {
     const a = form.ask;
@@ -475,6 +587,8 @@ function render() {
   if (state.cooldown) {
     coolUntil = { preset: Date.now() + state.cooldown.preset * 1000, custom: Date.now() + state.cooldown.custom * 1000 };
   }
+  huntUntil = state.hunt && state.hunt.active ? Date.now() + state.hunt.left * 1000 : 0;
+  if (state.hunt && state.hunt.active) huntExpired = false;
   document.body.dataset.bg = state.me.background || "";   // 사람마다 정한 바탕색
   banner.hidden = !state.practice;
   banner.textContent = "연습 모드 — 진짜 점수가 아니에요";
@@ -542,6 +656,6 @@ async function refresh() {
 }
 
 refresh();
-setInterval(() => { if (state && state.me.role === "child") Object.values(tickers).forEach((tick) => tick()); }, 1000);
+setInterval(() => { if (state) Object.values(tickers).forEach((tick) => tick()); }, 1000);
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ha import HA  # noqa: E402
 from messages import MESSAGES  # noqa: E402
-from store import CUSTOM_WAIT, PRESET_WAIT, RuleError, Store  # noqa: E402
+from store import CUSTOM_WAIT, HUNT_DEFAULT, HUNT_LONGEST, HUNT_SHORTEST, PRESET_WAIT, RuleError, Store  # noqa: E402
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -97,6 +97,31 @@ def load_members(options):
     return members
 
 
+# 보물찾기 스티커. tag 는 HA 태그의 아이디(스티커에 써 넣은 것), 나머지는 화면에 보이는 모양.
+# 설정의 treasures 로 바꾸거나 더할 수 있다.
+DEFAULT_TREASURES = [
+    {"tag": "별", "name": "별 보물", "emoji": "⭐"},
+    {"tag": "하트", "name": "하트 보물", "emoji": "💖"},
+    {"tag": "동그라미", "name": "동그라미 보물", "emoji": "⚪"},
+]
+
+
+def load_treasures(options):
+    raw_list = options.get("treasures")
+    if not raw_list:
+        return [dict(t) for t in DEFAULT_TREASURES]
+    treasures, seen = [], set()
+    for raw in raw_list:
+        tag = str(raw.get("tag") or "").strip()
+        if not tag or len(tag) > 64 or tag in seen:
+            log(f"[설정] treasures 항목을 건너뜁니다(tag 는 비어 있지 않고 겹치지 않아야 해요): {raw}")
+            continue
+        seen.add(tag)
+        name = " ".join(str(raw.get("name") or tag).split())[:20]
+        treasures.append({"tag": tag, "name": name, "emoji": str(raw.get("emoji") or "🎁").strip()[:8]})
+    return treasures
+
+
 def load_version():
     """config.yaml 의 version 을 읽는다. (HA 앱에서는 /app, PC 에서는 한 단계 위에 있다)"""
     for path in (APP_DIR / "config.yaml", APP_DIR.parent / "config.yaml"):
@@ -111,6 +136,8 @@ VERSION = load_version()
 OPTIONS = load_options()
 MEMBERS = load_members(OPTIONS)
 BY_ID = {m["id"]: m for m in MEMBERS}
+TREASURES = load_treasures(OPTIONS)
+TREASURE_BY_TAG = {t["tag"]: t for t in TREASURES}
 POINT_VALUE = int(OPTIONS.get("point_value") or 100)
 ALLOW_MINUS = bool(OPTIONS.get("allow_minus"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -210,6 +237,95 @@ def announce(key, child, actor, points, reason="", note="", balance=None):
         log(f"[알림] 실패: {err!r}")
 
 
+def broadcast(key, actor, **extra):
+    """아이들 모두에게 폰 알림 + HA 이벤트 (보물찾기 시작/끝)."""
+    try:
+        tpl = MESSAGES[key]
+        title, body = tpl["title"].format(**extra), tpl["body"].format(**extra).strip()
+        if STORE.practice:
+            title = "[연습] " + title
+        for kid in children():
+            HOME.notify(kid["notify"], title, body)
+        HOME.fire({"action": key, "actor": actor["name"], "practice": bool(STORE.practice),
+                   "title": title, "message": body, **extra})
+    except Exception as err:
+        log(f"[알림] 실패: {err!r}")
+
+
+# ---------------------------------------------------------------------------
+# 보물찾기: 스티커를 찍으면 HA 의 tag 항목(tag.<이름>)의 상태가 "마지막으로 찍은 시각"으로 바뀐다.
+# 보물찾기 중에는 그 값을 2초마다 읽어서 새로 찍힌 것을 상자로 만든다.
+# ---------------------------------------------------------------------------
+HUNT_POLL = 2          # 몇 초마다 확인할지
+TAG_REFRESH = 30       # tag 항목 이름표를 몇 초마다 다시 찾을지
+_owner_cache = {}      # 폰 아이디 → (아이 id 또는 "", 알아낸 시각)
+
+
+def _slug(text):
+    return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_")
+
+
+def device_member(device):
+    """스티커를 찍은 폰이 우리 가족 중 누구 것인지. 알림 서비스 이름(notify)과 폰 이름이 같으면 그 사람이다."""
+    if not device or not re.fullmatch(r"[0-9a-f]{8,64}", device):
+        return None
+    hit = _owner_cache.get(device)
+    if hit and time.time() - hit[1] < (3600 if hit[0] else 60):
+        return BY_ID.get(hit[0])
+    found = ""
+    name = HOME.template("{{ device_attr('%s', 'name') or '' }}" % device)
+    if name:
+        for member in MEMBERS:
+            service = member["notify"].removeprefix("notify.").removeprefix("mobile_app_")
+            if service and _slug(service) == _slug(name):
+                found = member["id"]
+    _owner_cache[device] = (found, time.time())
+    return BY_ID.get(found)
+
+
+def handle_scan(tag, scanned_at, device):
+    """찍힌 신호 하나를 처리한다. 상자가 새로 생기면 그 아이에게 알린다."""
+    who = device_member(device)
+    if who and who["role"] == "parent":
+        log(f"[보물] {who['name']} 폰으로 찍어서 상자를 만들지 않았어요: {tag}")
+        return None
+    find = STORE.record_scan(tag, device, scanned_at, owner=who["id"] if who else None)
+    if find is None:
+        return None
+    treasure = TREASURE_BY_TAG[tag]
+    log(f"[보물] {treasure['name']} 상자가 생겼어요 (찍은 사람: {who['name'] if who else '아직 몰라요'})")
+    try:
+        if who:
+            title, body = MESSAGES["treasure_found"]["title"], MESSAGES["treasure_found"]["body"]
+            HOME.notify(who["notify"], ("[연습] " if STORE.practice else "") + title, body)
+        HOME.fire({"action": "treasure_found", "treasure": treasure["name"], "child_id": who["id"] if who else "",
+                   "practice": bool(STORE.practice)})
+    except Exception as err:
+        log(f"[알림] 실패: {err!r}")
+    return find
+
+
+def hunt_loop():
+    entities, refreshed = {}, 0.0      # 스티커 아이디 → HA 항목 이름(tag.xxx)
+    while True:
+        try:
+            if STORE.hunt():
+                if time.time() - refreshed > TAG_REFRESH or any(t["tag"] not in entities for t in TREASURES):
+                    states = HOME.get_json("/states") or []
+                    entities = {s["attributes"].get("tag_id"): s["entity_id"]
+                                for s in states if s["entity_id"].startswith("tag.")}
+                    refreshed = time.time()
+                for treasure in TREASURES:
+                    entity = entities.get(treasure["tag"])
+                    state = HOME.get_json(f"/states/{entity}") if entity else None
+                    if state and state.get("state") not in (None, "", "unknown", "unavailable"):
+                        device = str((state.get("attributes") or {}).get("last_scanned_by_device_id") or "")
+                        handle_scan(treasure["tag"], state["state"], device)
+        except Exception as err:
+            log(f"[보물] 확인 실패: {err!r}")
+        time.sleep(HUNT_POLL)
+
+
 def sensor_loop():
     # HA 가 재시작하면 API 로 만든 센서가 사라지므로 주기적으로 다시 올린다.
     while True:
@@ -223,6 +339,27 @@ def sensor_loop():
 # ---------------------------------------------------------------------------
 # 화면에 내려 줄 상태
 # ---------------------------------------------------------------------------
+def hunt_state(me):
+    """보물찾기 화면에 필요한 것. 엄마 아빠는 시작/끝 단추와 찍힌 기록, 아이는 열어 볼 상자."""
+    active = STORE.hunt()
+    latest = active or STORE.latest_hunt()
+    info = {
+        "active": bool(active),
+        "left": active["left"] if active else 0,       # 남은 초
+        "default_minutes": HUNT_DEFAULT,
+        "shortest": HUNT_SHORTEST,
+        "longest": HUNT_LONGEST,
+        "treasures": TREASURES,
+    }
+    if me["role"] == "parent":
+        info["finds"] = STORE.finds(latest["id"]) if latest else []
+        info["devices"] = STORE.device_count()
+    else:
+        info["boxes"] = STORE.boxes(me["id"])
+        info["opened"] = STORE.opened(me["id"], latest["id"]) if latest else []
+    return info
+
+
 def build_state(me):
     is_parent = me["role"] == "parent"
     scope = None if is_parent else me["id"]
@@ -234,7 +371,8 @@ def build_state(me):
         "dev": not ADDON,
         "point_value": POINT_VALUE,
         "allow_minus": ALLOW_MINUS,
-        "names": {m["id"]: m["name"] for m in MEMBERS},
+        "names": {**{m["id"]: m["name"] for m in MEMBERS}, "treasure": "보물 상자"},
+        "hunt": hunt_state(me),
         "children": [
             {
                 "id": k["id"],
@@ -379,6 +517,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise RuleError("없는 가족이에요.")
                 return self._json(200, {"ok": True},
                                   {"Set-Cookie": f"dev_user={data['id']}; Path=/; SameSite=Lax"})
+            if path == "/api/dev/scan" and not ADDON:
+                # PC 에서 개발할 때 "스티커를 찍었다"고 흉내 낸다. {"treasure": 아이디, "device": 폰, "owner": 가족 id}
+                tag = str(data.get("treasure") or "")
+                if tag not in TREASURE_BY_TAG:
+                    raise RuleError("없는 보물이에요.")
+                owner = BY_ID.get(data.get("owner"))
+                find = None if (owner and owner["role"] == "parent") else STORE.record_scan(
+                    tag, data.get("device") or "", STORE.clock().isoformat(), owner["id"] if owner else None)
+                return self._json(200, {"ok": True, "find": find})
             me = self._me()
             if me is None:
                 return self._unregistered()
@@ -389,8 +536,11 @@ class Handler(BaseHTTPRequestHandler):
             if me["role"] != role:
                 who = "엄마 아빠" if role == "parent" else "아이들"
                 return self._json(403, {"error": f"{who}만 할 수 있어요."})
-            func(me, data)
-            self._json(200, {"ok": True, "state": build_state(me)})
+            result = func(me, data)
+            reply = {"ok": True, "state": build_state(me)}
+            if isinstance(result, dict):
+                reply["result"] = result     # 상자에서 나온 점수처럼 화면에 바로 보여 줄 것
+            self._json(200, reply)
         except RuleError as err:
             self._json(400, {"error": str(err)})
         except Exception as err:
@@ -448,6 +598,21 @@ def api_practice_clear(me, data):
     STORE.clear_practice()
 
 
+def api_hunt_start(me, data):
+    minutes = data.get("minutes", HUNT_DEFAULT)
+    hunt = STORE.start_hunt(me["id"], minutes)
+    broadcast("hunt_start", me, minutes=hunt["minutes"])
+
+
+def api_hunt_end(me, data):
+    STORE.end_hunt()
+    broadcast("hunt_end", me)
+
+
+def api_hunt_forget(me, data):
+    STORE.forget_devices()
+
+
 # ---------------------------------------------------------------------------
 # 기능 (아이들)
 # ---------------------------------------------------------------------------
@@ -466,6 +631,18 @@ def api_cancel(me, data):
     push_sensors()
 
 
+def api_hunt_open(me, data):
+    """보물 상자 열기. 몇 점이 나올지는 서버가 뽑는다."""
+    box = next((b for b in STORE.boxes(me["id"]) if b["id"] == data.get("find")), None)
+    if box is None:
+        raise RuleError("열 수 있는 상자가 아니에요.")
+    treasure = TREASURE_BY_TAG.get(box["treasure"], {"name": box["treasure"], "emoji": "🎁"})
+    reason = f"{treasure['emoji']} {treasure['name']}"
+    result = STORE.open_box(me["id"], box["id"], reason)
+    announce("treasure", me, {"name": "보물 상자"}, result["points"], reason, balance=result["balance"])
+    return result
+
+
 ROUTES = {
     "/api/give": ("parent", api_give),
     "/api/decide": ("parent", api_decide),
@@ -474,8 +651,12 @@ ROUTES = {
     "/api/reasons/move": ("parent", api_reason_move),
     "/api/reasons/delete": ("parent", api_reason_delete),
     "/api/practice/clear": ("parent", api_practice_clear),
+    "/api/hunt/start": ("parent", api_hunt_start),
+    "/api/hunt/end": ("parent", api_hunt_end),
+    "/api/hunt/forget": ("parent", api_hunt_forget),
     "/api/request": ("child", api_request),
     "/api/cancel": ("child", api_cancel),
+    "/api/hunt/open": ("child", api_hunt_open),
 }
 
 
@@ -488,6 +669,7 @@ def main():
         if missing:
             log(f"[설정] ha_user 가 비어 있는 가족: {', '.join(missing)} — 이 사람들은 아직 들어올 수 없습니다.")
         threading.Thread(target=sensor_loop, daemon=True).start()
+        threading.Thread(target=hunt_loop, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0" if ADDON else "127.0.0.1", PORT), Handler)
     server.daemon_threads = True
     try:

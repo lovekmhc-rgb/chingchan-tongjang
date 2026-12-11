@@ -31,13 +31,34 @@
 
 설정을 바꾼 뒤에는 앱을 **다시 시작**해야 적용됩니다.
 
+## 보물찾기 (NFC 스티커)
+
+1. 스티커마다 HA 컴패니언 앱(설정 → 컴패니언 앱 → NFC → NFC 태그 쓰기)으로 **태그 아이디**를 써 넣습니다. 기본은 `별` `하트` `동그라미`.
+2. 아이들 폰은 NFC 가 켜져 있어야 하고, 처음 한 번 스티커를 읽으면 HA 가 태그로 등록합니다.
+3. 아빠가 칭찬통장에서 "보물찾기 시작!"을 누르면 그 시간 동안 칭찬통장이 HA 의 `tag.*` 항목(마지막으로 찍은 시각, 찍은 폰)을 2초마다 확인해 새로 찍힌 것을 상자로 만듭니다.
+4. 상자는 찍은 아이 화면에만 보이고, 열면 1~3점이 랜덤으로 쌓입니다.
+
+스티커를 바꾸거나 더하려면 설정에 `treasures` 를 적습니다 (적으면 기본 3개는 없어지니 모두 적어 주세요).
+
+```yaml
+treasures:
+  - tag: 별
+    name: 별 보물
+    emoji: "⭐"
+  - tag: 네모
+    name: 네모 보물
+    emoji: "🟦"
+```
+
+폰 이름이 `notify` 서비스 이름과 같으면(`notify.mobile_app_<이름>`) 누가 찍었는지 바로 알고, 아니면 처음 상자를 연 아이의 폰으로 기억합니다.
+
 ## HA 와 주고받는 것
 
 **이벤트** `praise_bank` — 점수에 무슨 일이 생길 때마다 발생합니다. 자동화의 트리거로 쓰세요(스피커 방송 등).
 
 | 데이터 | 뜻 |
 |---|---|
-| `action` | `give` `take` `request` `request_approved` `request_rejected` `exchange_request` `exchange_approved` `exchange_rejected` |
+| `action` | `give` `take` `request` `request_approved` `request_rejected` `exchange_request` `exchange_approved` `exchange_rejected` `treasure`(상자 열림) `treasure_found`(상자 생김) `hunt_start` `hunt_end` |
 | `child` / `child_id` | 아이 이름 / 이름표 |
 | `actor` | 처리한 사람 이름 |
 | `points`, `won`, `balance` | 점수, 금액, 처리 뒤 남은 점수 |

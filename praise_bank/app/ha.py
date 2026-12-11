@@ -45,6 +45,33 @@ class HA:
     def fire(self, data):
         self._send(f"/events/{EVENT_TYPE}", data)
 
+    def get_json(self, path):
+        """HA 에서 읽어 온다 (바로 기다려서). 못 읽으면 None."""
+        if not self.live:
+            return None
+        try:
+            req = urllib.request.Request(BASE + path, headers={"Authorization": f"Bearer {self.token}"})
+            with urllib.request.urlopen(req, timeout=10) as res:
+                return json.loads(res.read())
+        except Exception as err:
+            self.log(f"[ha] {path} 읽기 실패: {err!r}")
+            return None
+
+    def template(self, text):
+        """HA 템플릿 한 줄을 계산한 결과 글자. 못 하면 빈 글자."""
+        if not self.live:
+            return ""
+        try:
+            req = urllib.request.Request(
+                BASE + "/template", data=json.dumps({"template": text}).encode("utf-8"),
+                headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+                method="POST")
+            with urllib.request.urlopen(req, timeout=10) as res:
+                return res.read().decode("utf-8").strip()
+        except Exception as err:
+            self.log(f"[ha] 템플릿 실패: {err!r}")
+            return ""
+
     def set_sensor(self, member_id, name, balance, point_value, pending):
         self._send(
             f"/states/sensor.praise_bank_{member_id}",

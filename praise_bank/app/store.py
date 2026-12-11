@@ -5,6 +5,7 @@
 칭찬 항목(reasons)은 규칙이므로 두 모드가 함께 쓴다.
 """
 import datetime
+import secrets
 import sqlite3
 import threading
 
@@ -46,6 +47,35 @@ CREATE TABLE IF NOT EXISTS reasons(
   active INTEGER NOT NULL DEFAULT 1,
   sort   INTEGER NOT NULL DEFAULT 0     -- 화면에 보이는 순서 (작을수록 위)
 );
+
+-- 보물찾기: 아빠가 "시작"을 누르면 한 판(hunt)이 열리고, 그동안 스티커를 찍으면 상자(find)가 하나 생긴다.
+CREATE TABLE IF NOT EXISTS hunts(
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  practice   INTEGER NOT NULL DEFAULT 0,
+  started_by TEXT    NOT NULL,
+  started_at TEXT    NOT NULL,
+  ends_at    TEXT    NOT NULL,
+  ended_at   TEXT                       -- 아빠가 일찍 끝냈을 때
+);
+CREATE TABLE IF NOT EXISTS finds(
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  practice   INTEGER NOT NULL DEFAULT 0,
+  hunt_id    INTEGER NOT NULL,
+  treasure   TEXT    NOT NULL,          -- 스티커(태그) 아이디
+  device     TEXT    NOT NULL DEFAULT '',  -- 스티커를 찍은 폰
+  owner      TEXT,                      -- 그 폰의 주인(알 때만). 모르면 NULL
+  scanned_at TEXT    NOT NULL,
+  child      TEXT,                      -- 상자를 연 아이. 아직 안 열었으면 NULL
+  points     INTEGER,
+  opened_at  TEXT,
+  ledger_id  INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS finds_scan ON finds(hunt_id, treasure, device, scanned_at);
+-- 처음 상자를 연 아이를 그 폰의 주인으로 기억해 둔다. (누구 폰인지 HA 에서 못 알아낼 때)
+CREATE TABLE IF NOT EXISTS devices(
+  device TEXT PRIMARY KEY,
+  child  TEXT NOT NULL
+);
 """
 
 # 처음 한 번만 들어가는 예시. 진짜 항목은 가족회의에서 정해 화면에서 바꾼다.
@@ -60,6 +90,12 @@ MAX_REASON = 60       # 이유 글자 수
 PRESET_WAIT = 60      # 칭찬 단추로 보내기: 한 번 보내면 이만큼(초) 기다린다
 CUSTOM_WAIT = 30 * 60 # 직접 써서 보내기: 한 번 보내면 이만큼(초) 기다린다
 MAX_PENDING = 10      # 아이 한 명이 쌓아 둘 수 있는 대기 요청 수
+TREASURE_MIN = 1      # 보물 상자에서 나오는 점수 (이 사이에서 뽑는다)
+TREASURE_MAX = 3
+HUNT_DEFAULT = 30     # 보물찾기 시간(분): 기본 / 가장 짧게 / 가장 길게
+HUNT_SHORTEST = 5
+HUNT_LONGEST = 180
+BOX_KEEP = 24 * 3600  # 스티커를 찍은 뒤 상자를 열 수 있는 시간(초)
 
 
 class RuleError(Exception):
@@ -77,6 +113,12 @@ def wait_text(seconds):
     if not minutes:
         return f"{rest}초"
     return f"{minutes}분" + (f" {rest}초" if rest else "")
+
+
+def _parse(iso):
+    """시각 글자를 시각으로. 시간대가 없으면 UTC 로 본다."""
+    when = datetime.datetime.fromisoformat(iso)
+    return when if when.tzinfo else when.replace(tzinfo=datetime.timezone.utc)
 
 
 def _int(value, what="점수"):
@@ -103,6 +145,8 @@ class Store:
         self.practice = 1 if practice else 0
         self.waits = {"preset": max(0, int(preset_wait)), "custom": max(0, int(custom_wait))}
         self.clock = lambda: datetime.datetime.now(datetime.timezone.utc)   # 검사에서 시계를 바꿔 끼울 수 있게
+        # 보물 상자 점수 뽑기. 검사에서 정해진 값으로 바꿔 끼울 수 있게 따로 둔다.
+        self.roll = lambda: TREASURE_MIN + secrets.randbelow(TREASURE_MAX - TREASURE_MIN + 1)
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
@@ -411,6 +455,157 @@ class Store:
         with self._tx():
             self.db.execute("UPDATE reasons SET active=0 WHERE id=?", (_int(reason_id, "번호"),))
 
+    # -- 보물찾기 -----------------------------------------------------------
+    def hunt(self):
+        """지금 열려 있는 보물찾기 (없거나 시간이 다 됐으면 None). left 는 남은 초."""
+        rows = self._rows(
+            "SELECT * FROM hunts WHERE practice=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1", (self.practice,))
+        if not rows:
+            return None
+        left = (_parse(rows[0]["ends_at"]) - self.clock()).total_seconds()
+        if left <= 0:
+            return None
+        rows[0]["left"] = int(left + 0.999)
+        return rows[0]
+
+    def latest_hunt(self):
+        rows = self._rows("SELECT * FROM hunts WHERE practice=? ORDER BY id DESC LIMIT 1", (self.practice,))
+        return rows[0] if rows else None
+
+    def start_hunt(self, actor, minutes=HUNT_DEFAULT):
+        minutes = _int(minutes, "시간")
+        if not HUNT_SHORTEST <= minutes <= HUNT_LONGEST:
+            raise RuleError(f"보물찾기는 {HUNT_SHORTEST}분부터 {HUNT_LONGEST}분까지 정할 수 있어요.")
+        with self._tx():
+            if self.hunt():
+                raise RuleError("지금 보물찾기를 하고 있어요.")
+            now = self.clock()
+            # 시간이 다 돼서 저절로 끝난 판은 끝난 것으로 적어 둔다.
+            self.db.execute("UPDATE hunts SET ended_at=ends_at WHERE practice=? AND ended_at IS NULL", (self.practice,))
+            ends = now + datetime.timedelta(minutes=minutes)
+            cur = self.db.execute(
+                "INSERT INTO hunts(practice, started_by, started_at, ends_at) VALUES (?,?,?,?)",
+                (self.practice, actor, now.isoformat(timespec="seconds"), ends.isoformat(timespec="seconds")))
+            return {"id": cur.lastrowid, "minutes": minutes}
+
+    def end_hunt(self):
+        with self._tx():
+            hunt = self.hunt()
+            if hunt is None:
+                raise RuleError("지금 하는 보물찾기가 없어요.")
+            self.db.execute("UPDATE hunts SET ended_at=? WHERE id=?", (self._stamp(), hunt["id"]))
+            return hunt
+
+    def _device_child(self, device):
+        if not device:
+            return None
+        row = self.db.execute("SELECT child FROM devices WHERE device=?", (device,)).fetchone()
+        return row[0] if row else None
+
+    def record_scan(self, treasure, device, scanned_at, owner=None):
+        """스티커를 찍었다는 신호를 받았다. 보물찾기 시간 안이면 열어 볼 상자가 하나 생긴다.
+
+        owner: 그 폰이 누구 것인지 알 때 그 아이. 모르면 None (처음 연 아이의 폰으로 기억한다).
+        생긴 상자를 돌려주고, 시간 밖이거나 이미 찾은 보물이면 None 을 돌려준다.
+        """
+        with self._tx():
+            hunt = self.hunt()
+            if hunt is None:
+                return None
+            try:
+                when = _parse(scanned_at)
+            except (TypeError, ValueError):
+                return None
+            if not _parse(hunt["started_at"]) <= when <= _parse(hunt["ends_at"]):
+                return None
+            device = str(device or "")
+            owner = owner or self._device_child(device)
+            if owner:
+                seen = self.db.execute(
+                    "SELECT 1 FROM finds WHERE hunt_id=? AND treasure=? AND (owner=? OR child=?)",
+                    (hunt["id"], treasure, owner, owner)).fetchone()
+            elif device:
+                seen = self.db.execute(
+                    "SELECT 1 FROM finds WHERE hunt_id=? AND treasure=? AND device=?",
+                    (hunt["id"], treasure, device)).fetchone()
+            else:
+                seen = None
+            if seen:
+                return None
+            try:
+                cur = self.db.execute(
+                    "INSERT INTO finds(practice, hunt_id, treasure, device, owner, scanned_at) VALUES (?,?,?,?,?,?)",
+                    (self.practice, hunt["id"], treasure, device, owner, scanned_at))
+            except sqlite3.IntegrityError:
+                return None      # 같은 신호를 두 번 받았다
+            return {"id": cur.lastrowid, "hunt_id": hunt["id"], "treasure": treasure, "device": device, "owner": owner}
+
+    def boxes(self, child):
+        """이 아이가 지금 열어 볼 수 있는 상자."""
+        floor = self.clock() - datetime.timedelta(seconds=BOX_KEEP)
+        rows = self._rows(
+            "SELECT f.id, f.hunt_id, f.treasure, f.scanned_at, f.owner, f.device FROM finds f "
+            "WHERE f.practice=? AND f.child IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM finds g WHERE g.hunt_id=f.hunt_id AND g.treasure=f.treasure AND g.child=?) "
+            "ORDER BY f.id", (self.practice, child))
+        mine = []
+        for r in rows:
+            if _parse(r["scanned_at"]) < floor:
+                continue
+            other = r["owner"] or self._device_child(r["device"])
+            if other and other != child:
+                continue
+            mine.append({"id": r["id"], "treasure": r["treasure"], "scanned_at": r["scanned_at"]})
+        return mine
+
+    def opened(self, child, hunt_id):
+        """이 판에서 이 아이가 상자를 연 보물(스티커 아이디)들."""
+        return [r["treasure"] for r in self._rows(
+            "SELECT treasure FROM finds WHERE hunt_id=? AND child=? ORDER BY id", (hunt_id, child))]
+
+    def finds(self, hunt_id):
+        """한 판에서 찍힌 스티커 기록 (엄마 아빠용)."""
+        return self._rows(
+            "SELECT id, treasure, owner, child, points, scanned_at, opened_at FROM finds WHERE hunt_id=? ORDER BY id",
+            (hunt_id,))
+
+    def open_box(self, child, find_id, reason):
+        """상자를 열어 1~3점을 받는다. 점수는 여기서 뽑는다 (폰에서 고칠 수 없게)."""
+        find_id = _int(find_id, "번호")
+        with self._tx():
+            row = self.db.execute("SELECT * FROM finds WHERE id=? AND practice=?", (find_id, self.practice)).fetchone()
+            if row is None:
+                raise RuleError("그 상자를 찾을 수 없어요.")
+            find = dict(row)
+            if find["child"]:
+                raise RuleError("이미 연 상자예요.")
+            if (self.clock() - _parse(find["scanned_at"])).total_seconds() > BOX_KEEP:
+                raise RuleError("상자를 열 수 있는 시간이 지났어요.")
+            other = find["owner"] or self._device_child(find["device"])
+            if other and other != child:
+                raise RuleError("다른 사람이 찍은 상자예요.")
+            if self.db.execute("SELECT 1 FROM finds WHERE hunt_id=? AND treasure=? AND child=?",
+                               (find["hunt_id"], find["treasure"], child)).fetchone():
+                raise RuleError("이 보물은 벌써 열었어요.")
+            if find["device"] and not other:
+                self.db.execute("INSERT OR REPLACE INTO devices(device, child) VALUES (?,?)", (find["device"], child))
+            points = self.roll()
+            now = _now()
+            cur = self.db.execute(
+                "INSERT INTO ledger(practice, child, points, kind, reason, actor, created_at) VALUES (?,?,?,?,?,?,?)",
+                (self.practice, child, points, "give", reason, "treasure", now))
+            self.db.execute("UPDATE finds SET child=?, points=?, opened_at=?, ledger_id=? WHERE id=?",
+                            (child, points, now, cur.lastrowid, find_id))
+            return {"points": points, "balance": self.balance(child), "reason": reason, "treasure": find["treasure"]}
+
+    def device_count(self):
+        return self._one("SELECT COUNT(*) FROM devices")
+
+    def forget_devices(self):
+        """기억해 둔 '누구 폰인지'를 모두 지운다. (잘못 기억했을 때)"""
+        with self._tx():
+            self.db.execute("DELETE FROM devices")
+
     # -- 연습 기록 지우기 ----------------------------------------------------
     def clear_practice(self):
         if not self.practice:
@@ -418,3 +613,5 @@ class Store:
         with self._tx():
             self.db.execute("DELETE FROM ledger WHERE practice=1")
             self.db.execute("DELETE FROM requests WHERE practice=1")
+            self.db.execute("DELETE FROM finds WHERE practice=1")
+            self.db.execute("DELETE FROM hunts WHERE practice=1")

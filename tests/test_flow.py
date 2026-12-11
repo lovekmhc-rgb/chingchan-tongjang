@@ -511,6 +511,114 @@ def test_old_database(tmp):
     ok([r["label"] for r in Store(path).reasons()] == ["라", "가", "다", "마"], "다시 켜도 바꾼 순서가 남는다")
 
 
+def test_treasure_hunt(tmp):
+    print("[7] 보물찾기")
+    import datetime
+    sys.path.insert(0, str(ROOT / "praise_bank" / "app"))
+    from store import RuleError, Store
+    store = Store(str(Path(tmp) / "hunt.db"), practice=True)
+    base = datetime.datetime(2026, 12, 12, 3, 0, 0, tzinfo=datetime.timezone.utc)
+    now = [base]
+    store.clock = lambda: now[0]
+    iso = lambda minutes: (base + datetime.timedelta(minutes=minutes)).isoformat()
+
+    def fails(func, *args):
+        try:
+            func(*args)
+        except RuleError:
+            return True
+        return False
+
+    ok(store.hunt() is None, "처음에는 하는 보물찾기가 없다")
+    ok(store.record_scan("별", "d1", iso(1)) is None, "보물찾기 중이 아니면 스티커를 찍어도 상자가 안 생긴다")
+    ok(fails(store.start_hunt, "dad", 1) and fails(store.start_hunt, "dad", 999), "시간은 5분~180분만 정할 수 있다")
+    store.start_hunt("dad", 30)
+    ok(store.hunt()["left"] == 1800, "남은 시간이 30분이다")
+    ok(fails(store.start_hunt, "dad", 30), "하는 중에는 또 시작할 수 없다")
+    ok(store.record_scan("별", "d1", iso(-5)) is None, "시작 전에 찍힌 신호는 무시한다 (옛 기록)")
+    ok(store.record_scan("별", "d1", iso(31)) is None, "끝난 뒤 찍힌 신호는 무시한다")
+    box = store.record_scan("별", "d1", iso(2), owner="kid1")
+    ok(box is not None, "시간 안에 찍으면 상자가 생긴다")
+    ok(store.record_scan("별", "d1", iso(2), owner="kid1") is None, "같은 신호를 두 번 받아도 상자는 하나다")
+    ok(store.record_scan("별", "d1", iso(3), owner="kid1") is None, "같은 아이가 같은 보물을 또 찍어도 상자가 안 생긴다")
+    ok(store.record_scan("하트", "d1", iso(4), owner="kid1") is not None, "다른 보물은 상자가 생긴다")
+    ok(store.record_scan("별", "d2", iso(5), owner="kid2") is not None, "동생도 같은 보물로 자기 상자를 받는다")
+    ok(len(store.boxes("kid1")) == 2 and len(store.boxes("kid2")) == 1, "상자는 찍은 아이에게만 보인다")
+    ok(fails(store.open_box, "kid2", box["id"], "x"), "다른 아이의 상자는 열 수 없다")
+    for want in (1, 2, 3):
+        store.roll = lambda want=want: want
+        probe = Store(str(Path(tmp) / f"p{want}.db"), practice=True)
+        probe.clock = store.clock; probe.roll = store.roll
+        probe.start_hunt("dad", 30)
+        found = probe.record_scan("별", "x", iso(1), owner="kid1")
+        ok(probe.open_box("kid1", found["id"], "별")["points"] == want and probe.balance("kid1") == want,
+           f"상자에서 {want}점이 나오면 통장에 {want}점이 쌓인다")
+    from store import TREASURE_MAX, TREASURE_MIN
+    store.roll = Store(str(Path(tmp) / "r.db")).roll
+    rolls = {store.roll() for _ in range(300)}
+    ok(rolls == set(range(TREASURE_MIN, TREASURE_MAX + 1)), "뽑는 점수는 1~3점 안에서 골고루 나온다")
+    result = store.open_box("kid1", box["id"], "⭐ 별 보물")
+    ok(TREASURE_MIN <= result["points"] <= TREASURE_MAX and store.balance("kid1") == result["points"], "연 상자의 점수가 통장에 쌓인다")
+    ok(fails(store.open_box, "kid1", box["id"], "x"), "한 번 연 상자는 다시 열 수 없다")
+    ok(store.opened("kid1", store.latest_hunt()["id"]) == ["별"], "이 아이가 연 보물이 기록된다")
+    ok(len(store.boxes("kid1")) == 1, "열고 나면 남은 상자는 하나다")
+    ok(store.record_scan("별", "d1", iso(6), owner="kid1") is None, "이미 연 보물은 다시 찍어도 상자가 안 생긴다")
+    now[0] = base + datetime.timedelta(minutes=31)
+    ok(store.hunt() is None, "시간이 지나면 보물찾기가 저절로 끝난다")
+    heart = store.boxes("kid1")[0]
+    ok(store.open_box("kid1", heart["id"], "하트")["points"] >= 1, "끝난 뒤에도 찾은 상자는 열 수 있다")
+    now[0] = base + datetime.timedelta(hours=26)
+    ok(store.boxes("kid2") == [], "하루가 지난 상자는 사라진다")
+    ok(fails(store.open_box, "kid2", store.finds(store.latest_hunt()["id"])[-1]["id"], "x"), "하루가 지난 상자는 열 수 없다")
+    store.start_hunt("dad", 10)
+    ok(store.end_hunt() and store.hunt() is None, "아빠가 일찍 끝낼 수 있다")
+    ok(fails(store.end_hunt), "하는 보물찾기가 없으면 끝낼 수도 없다")
+    # 누구 폰인지 모를 때: 처음 상자를 연 아이의 폰으로 기억한다
+    now[0] = base + datetime.timedelta(hours=30)
+    store.start_hunt("dad", 30)
+    t0 = now[0]
+    unknown = store.record_scan("동그라미", "phoneX", t0.isoformat())
+    ok(unknown is not None and unknown["owner"] is None, "누구 폰인지 몰라도 상자는 생긴다")
+    store.roll = lambda: 2
+    store.open_box("kid2", unknown["id"], "동그라미")
+    ok(store.record_scan("동그라미", "phoneX", (t0 + datetime.timedelta(minutes=1)).isoformat()) is None,
+       "그 폰으로 같은 보물을 또 찍어도 상자가 안 생긴다 (둘째 폰으로 기억)")
+    ok(store.record_scan("별", "phoneX", (t0 + datetime.timedelta(minutes=2)).isoformat()) is not None
+       and len(store.boxes("kid2")) == 1 and store.boxes("kid1") == [], "기억한 폰의 새 상자는 둘째에게만 보인다")
+    store.forget_devices()
+    ok(store.device_count() == 0, "기억을 지울 수 있다")
+    store.clear_practice()
+    ok(store.latest_hunt() is None and store.finds(1) == [] and store.balance("kid2") == 0, "연습 기록을 지우면 보물찾기도 지워진다")
+
+    print("    서버로 눌러 보기")
+    opts = {"members": MEMBERS, "practice_mode": True}
+    proc, base_url = start(opts, tmp)
+    try:
+        dad, mom, kid1, kid2 = (Client(base_url, u) for u in ("dad", "mom", "kid1", "kid2"))
+        ok(not dad.state()["hunt"]["active"] and kid1.state()["hunt"]["boxes"] == [], "처음에는 보물찾기가 없다")
+        ok(kid1.call("/api/hunt/start", {"minutes": 30})[0] == 403, "아이는 보물찾기를 시작할 수 없다")
+        ok(dad.call("/api/hunt/start", {"minutes": 2})[0] == 400, "너무 짧은 시간은 거절한다")
+        ok(dad.call("/api/hunt/start", {"minutes": 20})[0] == 200 and kid1.state()["hunt"]["active"], "아빠가 시작하면 아이 화면에서도 켜진다")
+        ok(dad.call("/api/hunt/start", {"minutes": 20})[0] == 400, "또 시작하면 거절한다")
+        ok(dad.call("/api/dev/scan", {"treasure": "없는보물"})[0] == 400, "없는 보물은 거절한다")
+        ok(dad.call("/api/dev/scan", {"treasure": "별", "device": "p1", "owner": "mom"})[1]["find"] is None, "엄마 아빠 폰으로 찍으면 상자가 안 생긴다")
+        code, data = dad.call("/api/dev/scan", {"treasure": "별", "device": "p1", "owner": "kid1"})
+        find = data["find"]
+        ok(code == 200 and find is not None, "첫째 폰으로 찍으면 상자가 생긴다")
+        ok(len(kid1.state()["hunt"]["boxes"]) == 1 and kid2.state()["hunt"]["boxes"] == [], "상자는 첫째 화면에만 보인다")
+        ok(kid2.call("/api/hunt/open", {"find": find["id"]})[0] == 400, "둘째는 첫째 상자를 열 수 없다")
+        code, data = kid1.call("/api/hunt/open", {"find": find["id"]})
+        pts = data["result"]["points"]
+        ok(code == 200 and 1 <= pts <= 3 and bal(data["state"], "kid1")["balance"] == pts, "첫째가 상자를 열면 1~3점이 쌓인다")
+        ok(kid1.call("/api/hunt/open", {"find": find["id"]})[0] == 400, "같은 상자는 두 번 못 연다")
+        ok(any(f["child"] == "kid1" and f["points"] == pts for f in dad.state()["hunt"]["finds"]), "아빠 화면에 누가 몇 점 받았는지 보인다")
+        ok(any(h["actor"] == "treasure" for h in kid1.state()["history"]), "점수 일기에 보물 상자가 남는다")
+        ok(dad.call("/api/hunt/end", {})[0] == 200 and not kid1.state()["hunt"]["active"], "아빠가 끝내면 아이 화면에서도 꺼진다")
+        ok(dad.call("/api/hunt/forget", {})[0] == 200, "기억 지우기가 된다")
+    finally:
+        proc.kill()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_flow(tmp)
@@ -522,4 +630,6 @@ if __name__ == "__main__":
         test_old_database(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_wait_rules(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_treasure_hunt(tmp)
     print(f"\n모두 통과 ({checks}개)")

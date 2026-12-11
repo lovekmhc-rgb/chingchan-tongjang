@@ -6,9 +6,9 @@
   {child}   아이 이름        {actor}  처리한 사람 이름
   {points}  점수             {won}    돈으로 바꾼 금액
   {reason}  이유             {balance} 처리 뒤 남은 점수
-  {note}    거절할 때 적은 메모
+  {note}    거절할 때 적은 메모    {minutes} 보물찾기 시간(분)
 
-to: 누구에게 보낼지 — "child"(그 아이) 또는 "parents"(엄마 아빠 모두)
+to: 누구에게 보낼지 — "child"(그 아이), "parents"(엄마 아빠 모두), "children"(아이들 모두)
 """
 
 MESSAGES = {
@@ -51,5 +51,26 @@ MESSAGES = {
         "to": "child",
         "title": "돈으로 바꾸기는 다음에",
         "body": "{points}점 {note}",
+    },
+    # 보물찾기
+    "treasure": {
+        "to": "parents",
+        "title": "{child}: 보물 상자를 열었어요!",
+        "body": "{reason} · +{points}점 (지금 {balance}점)",
+    },
+    "treasure_found": {
+        "to": "child",
+        "title": "🎁 보물 상자가 왔어요!",
+        "body": "칭찬통장을 열어서 상자를 열어 보세요.",
+    },
+    "hunt_start": {
+        "to": "children",
+        "title": "🗺️ 보물찾기 시작!",
+        "body": "{minutes}분 동안 숨은 보물을 찾아요. 스티커에 폰을 대 보세요!",
+    },
+    "hunt_end": {
+        "to": "children",
+        "title": "보물찾기 끝!",
+        "body": "수고했어요. 찾은 상자는 칭찬통장에서 열 수 있어요.",
     },
 }

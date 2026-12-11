@@ -1,5 +1,5 @@
 name: "칭찬통장"
-version: "0.2.13"
+version: "0.3.0"
 slug: "praise_bank"
 description: "우리 가족 칭찬 점수 통장 (뼈대)"
 arch:
@@ -22,6 +22,16 @@ options:
   point_value: 100          # 1점 = 몇 원
   practice_mode: true       # true 면 연습 기록만 쌓인다. 진짜로 쓸 때 false
   allow_minus: false        # 점수 깎기 허용 여부 (가족회의에서 결정)
+  treasures:                # 보물찾기 스티커 (tag = 스티커에 써 넣은 태그 아이디)
+    - tag: "별"
+      name: "별 보물"
+      emoji: "⭐"
+    - tag: "하트"
+      name: "하트 보물"
+      emoji: "💖"
+    - tag: "동그라미"
+      name: "동그라미 보물"
+      emoji: "⚪"
   members:
     - id: dad
       name: "아빠"
@@ -57,3 +67,7 @@ schema:
       character: list(yellow|black)?
       character_name: str?
       background: list(sky|yellow|pink|mint|purple)?
+  treasures:
+    - tag: str
+      name: str?
+      emoji: str?
