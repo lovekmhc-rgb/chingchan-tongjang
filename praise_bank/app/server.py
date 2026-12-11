@@ -8,6 +8,8 @@
            화면 위쪽에서 가족을 골라 바꿔 가며 써 볼 수 있다.
 """
 import datetime
+import hmac
+import ipaddress
 import json
 import socket
 import urllib.request
@@ -140,6 +142,8 @@ BY_ID = {m["id"]: m for m in MEMBERS}
 TREASURES = load_treasures(OPTIONS)
 TREASURE_BY_TAG = {t["tag"]: t for t in TREASURES}
 POINT_VALUE = int(OPTIONS.get("point_value") or 100)
+GAME_TOKEN = str(OPTIONS.get("game_token") or "").strip()     # 게임 완주 신고 비밀 값 (비우면 입구가 닫힌다)
+GAME_POINTS = 1                                                # 게임 완주 한 번에 달라고 하는 점수
 ALLOW_MINUS = bool(OPTIONS.get("allow_minus"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STORE = Store(
@@ -505,7 +509,16 @@ class Handler(BaseHTTPRequestHandler):
         cookie = SimpleCookie(self.headers.get("Cookie") or "")
         return BY_ID.get(cookie["dev_user"].value) if "dev_user" in cookie else None
 
+    def _in_supervisor_net(self):
+        try:
+            return ipaddress.ip_address(self.client_address[0]) in ipaddress.ip_network("172.30.32.0/23")
+        except ValueError:
+            return False
+
     def _allowed(self):
+        # 게임 완주 신고는 HA 자동화(HA 안쪽 네트워크)에서도 부를 수 있다. 비밀 값이 맞아야만 받는다.
+        if ADDON and self.path.split("?", 1)[0] == "/api/game/report" and self._in_supervisor_net():
+            return True
         if ADDON and self.client_address[0] != INGRESS_IP:
             self._json(403, {"error": "Home Assistant 안에서만 열 수 있어요."})
             return False
@@ -548,6 +561,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, HOME.outbox)
         self._json(404, {"error": "없는 주소예요."})
 
+    def _game_report(self, data):
+        """게임이 "완주했어요"를 알려 오는 입구. {"event":"clear","child":id,"game":이름,"run":고유값}"""
+        given = self.headers.get("X-Game-Token", "")
+        if not GAME_TOKEN or not hmac.compare_digest(given.encode(), GAME_TOKEN.encode()):
+            log("[게임] 비밀 값이 맞지 않아 거절했어요.")
+            return self._json(403, {"error": "허락되지 않았어요."})
+        if data.get("event") != "clear":
+            raise RuleError("지원하지 않는 신호예요.")
+        kid = BY_ID.get(data.get("child"))
+        if kid is None or kid["role"] != "child":
+            raise RuleError("누구의 점수인지 알 수 없어요.")
+        req = STORE.report_game(kid["id"], data.get("game"), data.get("run"), GAME_POINTS)
+        if req is None:
+            log(f"[게임] 이미 받은 신고예요 ({kid['name']})")
+            return self._json(200, {"ok": True, "duplicate": True})
+        log(f"[게임] {kid['name']}: {req['reason']} {req['points']}점 요청이 생겼어요")
+        announce("request", kid, kid, req["points"], req["reason"])
+        self._json(200, {"ok": True, "request": req["id"]})
+
     # -- POST ---------------------------------------------------------------
     def do_POST(self):
         if not self._allowed():
@@ -555,6 +587,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         try:
             data = self._body()
+            if path == "/api/game/report":
+                return self._game_report(data)
             if path == "/api/dev/login" and not ADDON:
                 if data.get("id") not in BY_ID:
                     raise RuleError("없는 가족이에요.")

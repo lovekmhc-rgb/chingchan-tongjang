@@ -673,6 +673,51 @@ def test_treasure_hunt(tmp):
         proc.kill()
 
 
+def test_game_report(tmp):
+    print("[8] 게임 완주 신고")
+    opts = {"members": MEMBERS, "practice_mode": True, "game_token": "s3cret"}
+
+    def post(base, body, token=None):
+        req = urllib.request.Request(base + "/api/game/report", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", **({"X-Game-Token": token} if token else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    proc, base = start(opts, tmp)
+    try:
+        dad, kid1 = Client(base, "dad"), Client(base, "kid1")
+        good = {"event": "clear", "child": "kid1", "game": "탈출 게임", "run": "r1"}
+        ok(post(base, good)[0] == 403, "비밀 값이 없으면 거절한다")
+        ok(post(base, good, "wrong")[0] == 403, "비밀 값이 틀리면 거절한다")
+        ok(post(base, {**good, "child": "dad"}, "s3cret")[0] == 400, "아이가 아닌 사람 이름은 거절한다")
+        ok(post(base, {**good, "event": "x"}, "s3cret")[0] == 400, "모르는 신호는 거절한다")
+        ok(post(base, {**good, "run": ""}, "s3cret")[0] == 400, "run 이 없으면 거절한다")
+        code, data = post(base, good, "s3cret")
+        ok(code == 200 and data.get("request"), "맞는 신고는 요청이 만들어진다")
+        pend = dad.state()["pending"]
+        ok(len(pend) == 1 and pend[0]["points"] == 1 and pend[0]["child"] == "kid1" and "탈출 게임 완주" in pend[0]["reason"],
+           "아빠 승인 대기에 1점 요청이 보인다")
+        ok(bal(dad.state(), "kid1")["balance"] == 0, "승인 전에는 점수가 안 들어간다")
+        ok(post(base, good, "s3cret")[1].get("duplicate") is True and len(dad.state()["pending"]) == 1, "같은 run 은 한 번만 받는다")
+        ok(post(base, {**good, "child": "kid2", "run": "r2"}, "s3cret")[0] == 200
+           and len([p for p in dad.state()["pending"] if p["child"] == "kid2"]) == 1, "아이마다 따로 요청이 만들어진다")
+        ok(dad.call("/api/decide", {"id": pend[0]["id"], "approve": True})[0] == 200
+           and bal(dad.state(), "kid1")["balance"] == 1, "아빠가 승인하면 1점이 들어간다")
+        _, out = dad.call("/api/dev/outbox")
+        ok("탈출 게임 완주" in json.dumps(out, ensure_ascii=False), "아빠 폰 알림이 나간다")
+    finally:
+        proc.kill()
+    proc, base = start({"members": MEMBERS, "practice_mode": True},tmp)
+    try:
+        ok(post(base, {"event": "clear", "child": "kid1", "game": "g", "run": "z"}, "anything")[0] == 403,
+           "비밀 값을 정해 두지 않으면 입구가 닫혀 있다")
+    finally:
+        proc.kill()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_flow(tmp)
@@ -686,4 +731,6 @@ if __name__ == "__main__":
         test_wait_rules(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_treasure_hunt(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_game_report(tmp)
     print(f"\n모두 통과 ({checks}개)")

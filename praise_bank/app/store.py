@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS finds(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS finds_scan ON finds(hunt_id, treasure, device, scanned_at);
 -- 처음 상자를 연 아이를 그 폰의 주인으로 기억해 둔다. (누구 폰인지 HA 에서 못 알아낼 때)
+-- 게임(로블록스 등)에서 온 완주 신고. 같은 run 은 한 번만 받는다.
+CREATE TABLE IF NOT EXISTS game_runs(
+  run        TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS devices(
   device TEXT PRIMARY KEY,
   child  TEXT NOT NULL
@@ -367,6 +372,25 @@ class Store:
                 (self.practice, child, kind, points, reason, self._stamp(), "custom" if kind == "points" else ""),
             )
             return {"id": cur.lastrowid, "child": child, "kind": kind, "points": points, "reason": reason}
+
+    def report_game(self, child, game, run, points=1):
+        """게임 완주 신고를 아빠 승인 대기 요청으로 만든다. 같은 run 이면 None (이미 받음)."""
+        game = _text(game, "게임 이름")
+        run = str(run or "").strip()
+        if not run or len(run) > 80:
+            raise RuleError("run 값이 없거나 너무 길어요.")
+        with self._tx():
+            if self.db.execute("SELECT 1 FROM game_runs WHERE run=?", (run,)).fetchone():
+                return None
+            if len(self.pending(child)) >= MAX_PENDING:
+                raise RuleError("보낸 게 너무 많아요. 엄마 아빠 답을 먼저 기다려요.")
+            reason = f"🎮 {game} 완주"
+            self.db.execute("INSERT INTO game_runs(run, created_at) VALUES (?,?)", (run, _now()))
+            cur = self.db.execute(
+                "INSERT INTO requests(practice, child, kind, points, reason, created_at, source) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (self.practice, child, "points", points, reason, self._stamp(), "game"))
+            return {"id": cur.lastrowid, "child": child, "kind": "points", "points": points, "reason": reason}
 
     def cancel_request(self, req_id, child):
         with self._tx():
