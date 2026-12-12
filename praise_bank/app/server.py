@@ -160,7 +160,7 @@ STORE = Store(
     # 기다리는 시간(초). 검사할 때만 환경 변수로 바꾼다.
     preset_wait=int(os.environ.get("REQUEST_WAIT_PRESET", PRESET_WAIT)),
     custom_wait=int(os.environ.get("REQUEST_WAIT_CUSTOM", CUSTOM_WAIT)),
-    morning_wait=int(os.environ.get("MORNING_WAIT", MORNING_MIN)),
+    morning_wait=int(os.environ.get("MORNING_WAIT", "0")),
     morning_anytime=bool(OPTIONS.get("morning_anytime")),
 )
 if not ADDON and os.environ.get("FAKE_NOW"):
@@ -765,6 +765,30 @@ def api_ticket_decide(me, data):
 MORNING_ACTOR = {"id": "morning", "name": "아침 미션", "notify": ""}
 
 
+def read_steps(child_id):
+    """아이 폰의 걸음 수 센서(sensor.<폰이름>_steps_sensor)의 값. 폰 이름은 설정의 notify 에서 따온다. 못 읽으면 None."""
+    if os.environ.get("FAKE_STEPS") and not ADDON:
+        return int(os.environ["FAKE_STEPS"])
+    kid = BY_ID.get(child_id)
+    service = _slug(kid["notify"].removeprefix("notify.").removeprefix("mobile_app_")) if kid else ""
+    if not service:
+        return None
+    data = HOME.get_json(f"/states/sensor.{service}_steps_sensor")
+    try:
+        return int(float(data["state"]))
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+STORE.steps_reader = read_steps
+
+
+def api_morning_ask(me, data):
+    req = STORE.morning_ask(me["id"], data.get("answers"))
+    announce("request", me, me, req["points"], req["reason"])
+    return {"ok": True, "asked": True}
+
+
 def api_morning_start(me, data):
     STORE.morning_start(me["id"])
 
@@ -828,6 +852,7 @@ ROUTES = {
     "/api/ticket/decide": ("parent", api_ticket_decide),
     "/api/morning/start": ("child", api_morning_start),
     "/api/morning/finish": ("child", api_morning_finish),
+    "/api/morning/ask": ("child", api_morning_ask),
     "/api/shop/buy": ("child", api_shop_buy),
     "/api/ticket/use": ("child", api_ticket_use),
     "/api/ticket/undo": ("child", api_ticket_undo),

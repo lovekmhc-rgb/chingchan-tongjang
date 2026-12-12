@@ -165,31 +165,44 @@ function morningChild(mo) {
   const move = mo.mission.move;
   if (!mo.started) {
     return [
-      el("p", {}, "일찍 일어났구나! 👏 오늘의 몸 깨우기 미션이야. 5분쯤 걸리고, 끝내면 " + (mo.points || 1) + "점을 받아요."),
+      el("p", {}, "일찍 일어났구나! 👏 퀴즈를 풀고, 휴대폰을 가지고 " + (mo.steps_needed || 50) + "걸음을 걸으면 " + (mo.points || 1) + "점을 받아요."),
       el("p", { class: "muted" }, "오늘 미션: " + move.emoji + " " + move.title),
       el("button", { type: "button", class: "primary", onclick: () => { morningForm.answers = []; morningForm.wrong = []; act("api/morning/start", {}, "좋아요! 몸을 깨워 봐요 💪"); } }, "미션 시작!"),
     ];
   }
   const quiz = mo.mission.quiz;
   const status = el("p", { class: "label" });
-  const done = el("button", { type: "button", class: "primary" }, "다 했어요!");
+  const need = mo.steps_needed || 50;
+  const steps = mo.steps || 0;
+  const stepBox = mo.steps_ok === false
+    ? el("p", { class: "label" }, "👣 걸음 수를 읽을 수 없어요. 퀴즈를 다 맞히면 엄마 아빠에게 확인을 부탁할 수 있어요.")
+    : el("p", { class: "label" }, "👣 걸음 수 " + Math.min(steps, need) + " / " + need + (steps >= need ? " ✅" : ""));
+  const done = el("button", { type: "button", class: "primary" }, mo.steps_ok === false ? "엄마 아빠에게 확인 부탁하기" : "다 했어요!");
   const refreshButton = () => {
     const left = Math.max(0, Math.ceil((morningUntil - Date.now()) / 1000));
     const all = quiz.every((_, i) => morningForm.answers[i] != null);
     status.textContent = left > 0
       ? "몸을 움직이는 중! " + clock(left) + " 뒤에 끝낼 수 있어요"
-      : (all ? "다 골랐어요. '다 했어요!'를 눌러요" : "시간이 다 됐어요! 퀴즈를 풀어요");
+      : (all ? (mo.steps_ok === false || steps >= need ? "다 골랐어요. 아래 단추를 눌러요" : "퀴즈를 다 골랐어요! 이제 " + (need - steps) + "걸음 더 걸어요")
+             : "퀴즈를 풀어요");
     done.disabled = left > 0 || !all || morningForm.busy;
   };
   tickers.morning = refreshButton;
   done.onclick = async () => {
     morningForm.busy = true; refreshButton();
     try {
-      const data = await api("api/morning/finish", { answers: morningForm.answers });
-      if (data.result && data.result.ok) {
+      const ask = mo.steps_ok === false;
+      const data = await api(ask ? "api/morning/ask" : "api/morning/finish", { answers: morningForm.answers });
+      if (data.result && data.result.asked) {
+        toast("엄마 아빠에게 확인을 부탁했어요! 🙏");
+        state = data.state; render();
+      } else if (data.result && data.result.ok) {
         morningForm.answers = []; morningForm.wrong = [];
         toast("🎉 아침 미션 성공! +" + data.result.points + "점");
         state = data.state; render();
+      } else if (data.result && (data.result.short || data.result.nosensor)) {
+        toast(data.result.short ? "아직 " + data.result.short + "걸음 남았어요! 더 걸어요 👣" : "걸음 수를 읽을 수 없어요. 확인 단추가 나올 거예요.", true);
+        state = data.state || state; render();
       } else {
         const wrong = (data.result && data.result.wrong) || [];
         morningForm.wrong = wrong;
@@ -219,6 +232,7 @@ function morningChild(mo) {
   return [
     el("p", {}, move.emoji + " " + move.title),
     el("ol", { class: "steps" }, move.steps.map((t) => el("li", {}, t))),
+    stepBox,
     status,
     el("h3", {}, "퀴즈"),
     ...quizBox,
@@ -647,9 +661,9 @@ function renderChild() {
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
-  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 몸을 움직이고(5분쯤) 퀴즈를 풀면 1점!
+  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 퀴즈를 풀고 50걸음을 걸으면 1점!
   const mo = state.morning || {};
-  section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title,
+  section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title, st: mo.steps, so: mo.steps_ok,
                                       a: morningForm.answers, w: morningForm.wrong }, () => morningChild(mo));
   if (sections.morning) sections.morning.node.hidden = !mo.open;
 

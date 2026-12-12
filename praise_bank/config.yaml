@@ -1,5 +1,5 @@
 name: "칭찬통장"
-version: "0.7.2"
+version: "0.8.0"
 slug: "praise_bank"
 description: "우리 가족 칭찬 점수 통장 (뼈대)"
 arch:

@@ -785,6 +785,8 @@ def test_morning(tmp):
     now = {"t": dt.datetime(2026, 12, 14, 5, 59, tzinfo=kst)}    # 2026-12-14 는 월요일
     store = Store(str(Path(tmp) / "m.db"), practice=True)
     store.clock = lambda: now["t"].astimezone(dt.timezone.utc)
+    steps = {"n": 1000}    # 폰의 걸음 수 센서 값 (계속 늘어나는 숫자)
+    store.steps_reader = lambda child: steps["n"]
 
     def at(day, h, m, s=0):
         now["t"] = dt.datetime(2026, 12, day, h, m, s, tzinfo=kst)
@@ -815,12 +817,33 @@ def test_morning(tmp):
     ok(res["ok"] is False and res["wrong"] == [0, 1, 2] and store.balance("kid1") == 0, "틀리면 점수가 안 들어가고 틀린 문제를 알려 준다")
     res = store.morning_finish("kid1", [good[0], bad[1], good[2]])
     ok(res["wrong"] == [1], "틀린 문제만 알려 준다")
-    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 1, "다 맞으면 1점이 들어간다")
+    ok(store.morning_info("kid1")["steps"] == 0 and store.morning_info("kid1")["steps_needed"] == 50, "시작할 때는 0걸음으로 보인다")
+    res = store.morning_finish("kid1", good)
+    ok(res["ok"] is False and res.get("short") == 50 and store.balance("kid1") == 0, "퀴즈를 맞혀도 걷지 않으면 성공이 아니다")
+    steps["n"] = 1049
+    ok(store.morning_info("kid1")["steps"] == 49 and store.morning_finish("kid1", good).get("short") == 1, "49걸음이면 1걸음 남았다고 알려 준다")
+    ok(refused(store.morning_ask, "kid1", good), "걸음 수가 읽히면 대신 확인을 부탁할 수 없다")
+    steps["n"] = 1050
+    ok(store.morning_finish("kid1", bad)["wrong"] == [0, 1, 2], "걸음을 채워도 퀴즈를 틀리면 점수가 없다")
+    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 1, "퀴즈를 맞히고 50걸음을 걸으면 1점이 들어간다")
     ok(any(h["kind"] == "morning" and h["points"] == 1 for h in store.history("kid1")), "점수 일기에 아침 미션이 남는다")
     ok(refused(store.morning_finish, "kid1", good) and refused(store.morning_start, "kid1") and store.balance("kid1") == 1,
        "같은 날 두 번은 받을 수 없다")
     ok(store.morning_info("kid1")["done"] and store.morning_status()["done"] == {"kid1": True}, "끝낸 것이 보인다")
     ok(store.morning_info("kid2")["started"] is False, "다른 아이는 따로 한다")
+    # 걸음 수 센서를 못 읽는 아이: 퀴즈를 맞히면 엄마 아빠에게 확인을 부탁한다
+    store.steps_reader = lambda child: None
+    store.morning_wait = 0    # 걸음 수만 보려고 기다리는 시간은 없앤다
+    store.morning_start("kid2")
+    ok(store.morning_info("kid2")["steps_ok"] is False, "센서를 못 읽으면 못 읽는다고 알려 준다")
+    ok(store.morning_finish("kid2", good).get("nosensor") is True and store.balance("kid2") == 0, "센서를 못 읽으면 스스로 끝낼 수 없다")
+    ok(refused(store.morning_ask, "kid2", bad), "퀴즈를 틀리면 확인을 부탁할 수 없다")
+    asked = store.morning_ask("kid2", good)
+    ok(asked["points"] == 1 and len(store.pending("kid2")) == 1 and store.balance("kid2") == 0, "엄마 아빠에게 확인 요청이 가고 점수는 아직 없다")
+    ok(refused(store.morning_ask, "kid2", good) and refused(store.morning_finish, "kid2", good), "같은 날 또 부탁하거나 끝낼 수 없다")
+    store.decide(asked["id"], True, "dad")
+    ok(store.balance("kid2") == 1, "엄마 아빠가 '해도 좋아요'를 누르면 1점이 들어간다")
+    store.steps_reader = lambda child: steps["n"]
     at(14, 7, 29, 59)
     ok(store.morning_info("kid1")["open"], "7시 29분 59초까지는 보인다")
     at(14, 7, 30)
@@ -844,7 +867,7 @@ def test_morning(tmp):
     ok(store.morning_status()["done"] == {}, "연습 기록을 지우면 아침 미션 기록도 지워진다")
 
     print("   (서버로)")
-    env = {"FAKE_NOW": "2026-12-14T06:30:00+09:00", "MORNING_WAIT": "1"}
+    env = {"FAKE_NOW": "2026-12-14T06:30:00+09:00", "MORNING_WAIT": "1", "FAKE_STEPS": "5000"}
     os.makedirs(tmp + "/srv1"), os.makedirs(tmp + "/srv2")
     proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp + "/srv1", env)
     try:
@@ -858,8 +881,22 @@ def test_morning(tmp):
         code, data = kid1.call("/api/morning/finish", {"answers": bad})
         ok(code == 200 and data["result"]["ok"] is False and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 틀리면 점수가 없다")
         code, data = kid1.call("/api/morning/finish", {"answers": good})
-        ok(code == 200 and data["result"]["ok"] and bal(kid1.state(), "kid1")["balance"] == 1, "서버: 맞으면 1점")
-        ok(dad.state()["morning"]["done"] == {"kid1": True}, "서버: 엄마 아빠 화면에 끝낸 아이가 보인다")
+        ok(code == 200 and data["result"].get("short") == 50 and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 퀴즈를 맞혀도 걸음이 모자라면 점수가 없다")
+        ok(kid1.state()["morning"]["steps"] == 0 and kid1.state()["morning"]["steps_ok"], "서버: 걸음 수가 화면 정보에 있다")
+        ok(kid1.call("/api/morning/ask", {"answers": good})[0] == 400, "서버: 걸음 수가 읽히면 대신 확인을 부탁할 수 없다")
+    finally:
+        proc.kill()
+    os.makedirs(tmp + "/srv3")
+    proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp + "/srv3", {"FAKE_NOW": "2026-12-14T06:30:00+09:00"})
+    try:
+        dad, kid1 = Client(base, "dad"), Client(base, "kid1")
+        kid1.call("/api/morning/start", {})
+        code, data = kid1.call("/api/morning/finish", {"answers": good})
+        ok(code == 200 and data["result"].get("nosensor") is True, "서버: 센서가 없으면 스스로 끝낼 수 없다")
+        ok(kid1.state()["morning"]["steps_ok"] is False, "서버: 센서가 없다는 것이 화면 정보에 있다")
+        code, data = kid1.call("/api/morning/ask", {"answers": good})
+        ok(code == 200 and data["result"]["asked"] and any(r["kind"] == "points" for r in dad.state()["pending"]), "서버: 대신 확인 부탁이 엄마 아빠 화면에 온다")
+        ok(Client(base, "kid2").call("/api/morning/ask", {"answers": good})[0] == 400, "서버: 시작하지 않은 아이는 부탁할 수 없다")
     finally:
         proc.kill()
     proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp + "/srv2", {"FAKE_NOW": "2026-12-12T06:30:00+09:00"})
