@@ -185,9 +185,10 @@ def _text(value, what, required=True):
 
 
 class Store:
-    def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT, morning_wait=MORNING_MIN):
+    def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT, morning_wait=MORNING_MIN, morning_anytime=False):
         self.practice = 1 if practice else 0
         self.waits = {"preset": max(0, int(preset_wait)), "custom": max(0, int(custom_wait))}
+        self.morning_anytime = bool(morning_anytime)    # 시험용: 요일·시간 상관없이 아침 미션을 연다
         self.morning_wait = max(0, int(morning_wait))    # 아침 미션을 시작한 뒤 끝낼 수 있을 때까지(초)
         self.clock = lambda: datetime.datetime.now(datetime.timezone.utc)   # 검사에서 시계를 바꿔 끼울 수 있게
         # 보물 상자 점수 뽑기. 검사에서 정해진 값으로 바꿔 끼울 수 있게 따로 둔다.
@@ -829,6 +830,8 @@ class Store:
         now = self.clock().astimezone(KST)
         start = now.replace(hour=MORNING_START[0], minute=MORNING_START[1], second=0, microsecond=0)
         end = now.replace(hour=MORNING_END[0], minute=MORNING_END[1], second=0, microsecond=0)
+        if self.morning_anytime:
+            return {"open": True, "day": now.date(), "left": 3600}
         is_open = now.weekday() < 5 and start <= now < end
         return {"open": is_open, "day": now.date(), "left": max(0, int((end - now).total_seconds())) if is_open else 0}
 

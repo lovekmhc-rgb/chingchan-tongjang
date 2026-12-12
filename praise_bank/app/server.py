@@ -161,6 +161,7 @@ STORE = Store(
     preset_wait=int(os.environ.get("REQUEST_WAIT_PRESET", PRESET_WAIT)),
     custom_wait=int(os.environ.get("REQUEST_WAIT_CUSTOM", CUSTOM_WAIT)),
     morning_wait=int(os.environ.get("MORNING_WAIT", MORNING_MIN)),
+    morning_anytime=bool(OPTIONS.get("morning_anytime")),
 )
 if not ADDON and os.environ.get("FAKE_NOW"):
     # PC 에서 개발할 때만: 시계를 이 시각(예: 2026-12-14T06:30:00+09:00)부터 흐르게 한다. 아침 미션 시험용.
