@@ -775,6 +775,98 @@ def test_shop(tmp):
         proc.kill()
 
 
+def test_morning(tmp):
+    print("[10] 아침 기상 미션 — 평일 6:00~7:30, 5분, 하루 한 번, 1점")
+    import datetime as dt
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "praise_bank" / "app"))
+    import morning
+    from store import RuleError, Store
+    kst = dt.timezone(dt.timedelta(hours=9))
+    now = {"t": dt.datetime(2026, 12, 14, 5, 59, tzinfo=kst)}    # 2026-12-14 는 월요일
+    store = Store(str(Path(tmp) / "m.db"), practice=True)
+    store.clock = lambda: now["t"].astimezone(dt.timezone.utc)
+
+    def at(day, h, m, s=0):
+        now["t"] = dt.datetime(2026, 12, day, h, m, s, tzinfo=kst)
+
+    def refused(func, *args):
+        try:
+            func(*args)
+        except RuleError:
+            return True
+        return False
+
+    day = dt.date(2026, 12, 14)
+    good = [q["answer"] for q in morning.mission_for(day)["quiz"]]
+    bad = [(a + 1) % 3 for a in good]
+    ok(not store.morning_info("kid1")["open"] and refused(store.morning_start, "kid1"), "6시 전에는 시작할 수 없다")
+    at(14, 6, 0)
+    info = store.morning_info("kid1")
+    ok(info["open"] and not info["started"], "월요일 6시부터 카드가 열린다")
+    ok("answer" not in json.dumps(info), "아이에게 보내는 내용에는 정답이 없다")
+    ok(refused(store.morning_finish, "kid1", good), "시작하기 전에는 끝낼 수 없다")
+    store.morning_start("kid1")
+    store.morning_start("kid1")    # 두 번 눌러도 괜찮다 (처음 시작한 때가 그대로)
+    at(14, 6, 4, 59)
+    ok(refused(store.morning_finish, "kid1", good) and store.balance("kid1") == 0, "5분이 안 지나면 끝낼 수 없다")
+    ok(0 < store.morning_info("kid1")["wait"] <= 1, "남은 시간이 보인다")
+    at(14, 6, 5, 0)
+    res = store.morning_finish("kid1", bad)
+    ok(res["ok"] is False and res["wrong"] == [0, 1, 2] and store.balance("kid1") == 0, "틀리면 점수가 안 들어가고 틀린 문제를 알려 준다")
+    res = store.morning_finish("kid1", [good[0], bad[1], good[2]])
+    ok(res["wrong"] == [1], "틀린 문제만 알려 준다")
+    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 1, "다 맞으면 1점이 들어간다")
+    ok(any(h["kind"] == "morning" and h["points"] == 1 for h in store.history("kid1")), "점수 일기에 아침 미션이 남는다")
+    ok(refused(store.morning_finish, "kid1", good) and refused(store.morning_start, "kid1") and store.balance("kid1") == 1,
+       "같은 날 두 번은 받을 수 없다")
+    ok(store.morning_info("kid1")["done"] and store.morning_status()["done"] == {"kid1": True}, "끝낸 것이 보인다")
+    ok(store.morning_info("kid2")["started"] is False, "다른 아이는 따로 한다")
+    at(14, 7, 29, 59)
+    ok(store.morning_info("kid1")["open"], "7시 29분 59초까지는 보인다")
+    at(14, 7, 30)
+    ok(not store.morning_info("kid1")["open"], "7시 30분이 되면 카드가 사라진다")
+    ok(refused(store.morning_start, "kid2"), "7시 30분 뒤에는 시작할 수 없다")
+    at(15, 6, 30)
+    ok(not store.morning_info("kid1")["done"] and store.morning_info("kid1")["open"], "다음 날은 다시 할 수 있다")
+    at(12, 6, 30)
+    ok(not store.morning_info("kid1")["open"], "토요일에는 열리지 않는다")
+    at(13, 6, 30)
+    ok(not store.morning_info("kid1")["open"], "일요일에는 열리지 않는다")
+    at(18, 7, 29)
+    ok(store.morning_info("kid1")["open"], "금요일에는 열린다")
+    ok(morning.mission_for(dt.date(2026, 12, 14)) == morning.mission_for(dt.date(2026, 12, 14))
+       and morning.mission_for(dt.date(2026, 12, 14))["move"] != morning.mission_for(dt.date(2026, 12, 15))["move"],
+       "미션은 날짜마다 바뀌고 하루 동안은 같다")
+    ok(all(0 <= q["answer"] < len(q["options"]) for q in morning.QUIZ), "퀴즈 정답 번호가 보기 안에 있다")
+    store.clear_practice()
+    ok(store.morning_status()["done"] == {}, "연습 기록을 지우면 아침 미션 기록도 지워진다")
+
+    print("   (서버로)")
+    env = {"FAKE_NOW": "2026-12-14T06:30:00+09:00", "MORNING_WAIT": "1"}
+    os.makedirs(tmp + "/srv1"), os.makedirs(tmp + "/srv2")
+    proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp + "/srv1", env)
+    try:
+        dad, kid1 = Client(base, "dad"), Client(base, "kid1")
+        ok(kid1.state()["morning"]["open"] and "answer" not in json.dumps(kid1.state()["morning"]), "서버: 월요일 아침에는 카드가 열리고 정답이 안 보인다")
+        ok(dad.call("/api/morning/start", {})[0] == 403, "부모는 대신 시작할 수 없다")
+        ok(kid1.call("/api/morning/finish", {"answers": good})[0] == 400, "시작 전에는 끝낼 수 없다")
+        ok(kid1.call("/api/morning/start", {})[0] == 200, "시작한다")
+        ok(kid1.call("/api/morning/finish", {"answers": good})[0] == 400 and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 시간이 안 지나면 끝낼 수 없다")
+        time.sleep(1.5)
+        code, data = kid1.call("/api/morning/finish", {"answers": bad})
+        ok(code == 200 and data["result"]["ok"] is False and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 틀리면 점수가 없다")
+        code, data = kid1.call("/api/morning/finish", {"answers": good})
+        ok(code == 200 and data["result"]["ok"] and bal(kid1.state(), "kid1")["balance"] == 1, "서버: 맞으면 1점")
+        ok(dad.state()["morning"]["done"] == {"kid1": True}, "서버: 엄마 아빠 화면에 끝낸 아이가 보인다")
+    finally:
+        proc.kill()
+    proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp + "/srv2", {"FAKE_NOW": "2026-12-12T06:30:00+09:00"})
+    try:
+        ok(Client(base, "kid1").state()["morning"]["open"] is False, "서버: 토요일에는 카드가 닫혀 있다")
+    finally:
+        proc.kill()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_flow(tmp)
@@ -792,4 +884,6 @@ if __name__ == "__main__":
         test_game_report(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_shop(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_morning(tmp)
     print(f"\n모두 통과 ({checks}개)")

@@ -73,6 +73,12 @@ MESSAGES = {
         "title": "이용권은 조금 이따가",
         "body": "{reason} — 이용권은 그대로 있어요. 다음에 다시 눌러 봐요!",
     },
+    # 아침 기상 미션
+    "morning_done": {
+        "to": "child",
+        "title": "☀️ 아침 미션 성공! +{points}점",
+        "body": "일찍 일어나서 멋져요! (지금 {balance}점)",
+    },
     # 보물찾기
     "treasure": {
         "to": "parents",

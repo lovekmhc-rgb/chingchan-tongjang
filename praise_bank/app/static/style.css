@@ -196,3 +196,8 @@ button.bigbox { font-size: 30px; padding: 14px; animation: wiggle 1.4s ease-in-o
 .allfound { color: #d9480f; font-family: var(--round); font-size: 30px; }
 
 section h3 { margin: 14px 0 6px; font-size: 1rem; }
+.quiz { margin: 10px 0; padding: 8px 10px; border-radius: 12px; background: #F6FAFF; }
+.quiz.wrong { background: #FFECEC; }
+.quiz p { margin: 0 0 6px; }
+ol.steps { margin: 6px 0 10px; padding-left: 22px; }
+ol.steps li { margin: 4px 0; }

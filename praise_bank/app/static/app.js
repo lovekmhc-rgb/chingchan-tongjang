@@ -24,6 +24,8 @@ const form = {             // 입력하던 값은 화면이 다시 그려져도 
   editReason: null,        // 고치는 중인 항목 { id, label, points, emoji }
   hunt: { minutes: 30 },   // 보물찾기 시간(분)
 };
+let morningUntil = 0;      // 아침 미션을 끝낼 수 있게 되는 때 (ms)
+const morningForm = { answers: [], wrong: [], busy: false };   // 퀴즈에서 고른 답 (화면이 다시 그려져도 남도록)
 let huntUntil = 0;         // 보물찾기가 끝나는 때 (남은 시간을 1초마다 다시 계산하려고)
 let lastMiss = null;       // 마지막으로 보여 준 "이미 찾은 보물" 번호 (처음 켤 때는 옛 것을 건너뜀)
 let huntExpired = false;   // 시간이 다 된 뒤 화면을 한 번만 새로 받으려고
@@ -153,6 +155,83 @@ function historyList(showChild) {
       el("button", { type: "button", class: "small", disabled: historyPage === 0, onclick: () => go(-1) }, "◀ 앞으로"),
       el("span", { class: "muted" }, (historyPage + 1) + " / " + pages),
       el("button", { type: "button", class: "small", disabled: historyPage === pages - 1, onclick: () => go(1) }, "뒤로 ▶")),
+  ];
+}
+
+// ---------------------------------------------------------------- 아침 미션
+function morningChild(mo) {
+  if (!mo.open) return null;
+  if (mo.done) return el("p", { class: "label allfound" }, "🎉 오늘 아침 미션 성공! 일찍 일어나서 멋져요. (+" + (mo.points || 1) + "점)");
+  const move = mo.mission.move;
+  if (!mo.started) {
+    return [
+      el("p", {}, "일찍 일어났구나! 👏 오늘의 몸 깨우기 미션이야. 5분쯤 걸리고, 끝내면 " + (mo.points || 1) + "점을 받아요."),
+      el("p", { class: "muted" }, "오늘 미션: " + move.emoji + " " + move.title),
+      el("button", { type: "button", class: "primary", onclick: () => { morningForm.answers = []; morningForm.wrong = []; act("api/morning/start", {}, "좋아요! 몸을 깨워 봐요 💪"); } }, "미션 시작!"),
+    ];
+  }
+  const quiz = mo.mission.quiz;
+  const status = el("p", { class: "label" });
+  const done = el("button", { type: "button", class: "primary" }, "다 했어요!");
+  const refreshButton = () => {
+    const left = Math.max(0, Math.ceil((morningUntil - Date.now()) / 1000));
+    const all = quiz.every((_, i) => morningForm.answers[i] != null);
+    status.textContent = left > 0
+      ? "몸을 움직이는 중! " + clock(left) + " 뒤에 끝낼 수 있어요"
+      : (all ? "다 골랐어요. '다 했어요!'를 눌러요" : "시간이 다 됐어요! 퀴즈를 풀어요");
+    done.disabled = left > 0 || !all || morningForm.busy;
+  };
+  tickers.morning = refreshButton;
+  done.onclick = async () => {
+    morningForm.busy = true; refreshButton();
+    try {
+      const data = await api("api/morning/finish", { answers: morningForm.answers });
+      if (data.result && data.result.ok) {
+        morningForm.answers = []; morningForm.wrong = [];
+        toast("🎉 아침 미션 성공! +" + data.result.points + "점");
+        state = data.state; render();
+      } else {
+        const wrong = (data.result && data.result.wrong) || [];
+        morningForm.wrong = wrong;
+        wrong.forEach((i) => { morningForm.answers[i] = null; });
+        toast("틀린 문제가 있어요. 다시 골라 봐요! 🤔", true);
+        state = data.state || state; render();
+      }
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      morningForm.busy = false; refreshButton();
+    }
+  };
+  const quizBox = quiz.map((q, i) => el("div", { class: "quiz" + (morningForm.wrong.includes(i) ? " wrong" : "") },
+    el("p", {}, (i + 1) + ". " + q.q),
+    el("div", { class: "row" }, q.options.map((o, j) => el("button", {
+      type: "button", class: "small" + (morningForm.answers[i] === j ? " primary" : ""),
+      onclick: (e) => {
+        morningForm.answers[i] = j;
+        morningForm.wrong = morningForm.wrong.filter((w) => w !== i);
+        e.currentTarget.parentNode.querySelectorAll("button").forEach((b) => b.classList.remove("primary"));
+        e.currentTarget.classList.add("primary");
+        refreshButton();
+      },
+    }, o)))));
+  refreshButton();
+  return [
+    el("p", {}, move.emoji + " " + move.title),
+    el("ol", { class: "steps" }, move.steps.map((t) => el("li", {}, t))),
+    status,
+    el("h3", {}, "퀴즈"),
+    ...quizBox,
+    done,
+  ];
+}
+
+function morningParent(mo) {
+  const kids = state.children;
+  const parts = kids.map((k) => k.name + (mo.done && mo.done[k.id] ? " ✅" : (mo.started || []).includes(k.id) ? " ⏳" : " —"));
+  return [
+    el("p", {}, parts.join("   ")),
+    el("p", { class: "muted" }, mo.open ? "지금은 아침 미션 시간이에요 (평일 6:00~7:30)." : "오늘 아침 미션을 한 기록이에요."),
   ];
 }
 
@@ -442,6 +521,10 @@ function renderParent() {
       ];
     });
 
+  const pm = state.morning || {};
+  section("morning", "☀️ 아침 미션", pm, () => morningParent(pm));
+  if (sections.morning) sections.morning.node.hidden = !(pm.open || Object.values(pm.done || {}).some(Boolean) || (pm.started || []).length);
+
   const hp = state.hunt;
   section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices, r: hp.review, t: hp.tally, c: hp.complete }, huntParent);
 
@@ -564,9 +647,16 @@ function renderChild() {
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
+  // 아침 미션: 평일 아침 6시~7시 30분에만 보인다. 몸을 움직이고(5분쯤) 퀴즈를 풀면 1점!
+  const mo = state.morning || {};
+  section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title,
+                                      a: morningForm.answers, w: morningForm.wrong }, () => morningChild(mo));
+  if (sections.morning) sections.morning.node.hidden = !mo.open;
+
   const hc = state.hunt;
   section("hunt", "보물찾기", { a: hc.active, b: hc.boxes, o: hc.opened, p: hc.pending_points, w: hc.waiting, f: hc.all_found }, huntChild);
-  if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length || hc.waiting || hc.pending_points);
+  // 아이 화면의 보물찾기 카드는 엄마 아빠가 시작했을 때(또는 아직 못 연 상자가 있을 때)만 보인다.
+  if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length);
   autoOpen(hc.boxes);
   checkMisses(hc.misses || []);
 
@@ -723,6 +813,8 @@ function render() {
     coolUntil = { preset: Date.now() + state.cooldown.preset * 1000, custom: Date.now() + state.cooldown.custom * 1000 };
   }
   huntUntil = state.hunt && state.hunt.active ? Date.now() + state.hunt.left * 1000 : 0;
+  const mo = state.morning;
+  morningUntil = mo && mo.started && !mo.done ? Date.now() + mo.wait * 1000 : 0;
   if (state.hunt && state.hunt.active) huntExpired = false;
   document.body.dataset.bg = state.me.background || "";   // 사람마다 정한 바탕색
   banner.hidden = !state.practice;

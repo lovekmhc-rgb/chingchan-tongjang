@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ha import HA  # noqa: E402
 from messages import MESSAGES  # noqa: E402
-from store import CUSTOM_WAIT, HUNT_DEFAULT, HUNT_LONGEST, HUNT_SHORTEST, PRESET_WAIT, RuleError, Store  # noqa: E402
+from store import CUSTOM_WAIT, HUNT_DEFAULT, MORNING_MIN, HUNT_LONGEST, HUNT_SHORTEST, PRESET_WAIT, RuleError, Store  # noqa: E402
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -160,7 +160,12 @@ STORE = Store(
     # 기다리는 시간(초). 검사할 때만 환경 변수로 바꾼다.
     preset_wait=int(os.environ.get("REQUEST_WAIT_PRESET", PRESET_WAIT)),
     custom_wait=int(os.environ.get("REQUEST_WAIT_CUSTOM", CUSTOM_WAIT)),
+    morning_wait=int(os.environ.get("MORNING_WAIT", MORNING_MIN)),
 )
+if not ADDON and os.environ.get("FAKE_NOW"):
+    # PC 에서 개발할 때만: 시계를 이 시각(예: 2026-12-14T06:30:00+09:00)부터 흐르게 한다. 아침 미션 시험용.
+    _skew = datetime.datetime.fromisoformat(os.environ["FAKE_NOW"]) - datetime.datetime.now(datetime.timezone.utc)
+    STORE.clock = lambda: datetime.datetime.now(datetime.timezone.utc) + _skew
 
 
 def panel_url():
@@ -426,7 +431,7 @@ def build_state(me):
         "dev": not ADDON,
         "point_value": POINT_VALUE,
         "allow_minus": ALLOW_MINUS,
-        "names": {**{m["id"]: m["name"] for m in MEMBERS}, "treasure": "보물 상자"},
+        "names": {**{m["id"]: m["name"] for m in MEMBERS}, "treasure": "보물 상자", "morning": "아침 미션"},
         "hunt": hunt_state(me),
         "shop": SHOP,
         "children": [
@@ -449,7 +454,9 @@ def build_state(me):
         state["cooldown"] = STORE.cooldown(me["id"])   # 다시 보낼 수 있을 때까지 남은 초
         state["tickets"] = STORE.tickets(me["id"])
         state["used_tickets"] = STORE.recent_used(me["id"])
+        state["morning"] = STORE.morning_info(me["id"])
     else:
+        state["morning"] = STORE.morning_status()
         state["tickets"] = STORE.tickets()                # 아이들이 가진 이용권 (확인할 것은 state="asked")
     if not ADDON:
         state["members"] = [{"id": m["id"], "name": m["name"], "role": m["role"]} for m in MEMBERS]
@@ -754,6 +761,20 @@ def api_ticket_decide(me, data):
     announce("ticket_ok" if ok else "ticket_later", kid, me, 0, _ticket_note(ticket))
 
 
+MORNING_ACTOR = {"id": "morning", "name": "아침 미션", "notify": ""}
+
+
+def api_morning_start(me, data):
+    STORE.morning_start(me["id"])
+
+
+def api_morning_finish(me, data):
+    result = STORE.morning_finish(me["id"], data.get("answers"))
+    if result["ok"]:
+        announce("morning_done", me, MORNING_ACTOR, result["points"], "☀️ 아침 미션", balance=result["balance"])
+    return result
+
+
 def api_hunt_open(me, data):
     """보물 상자 열기. 몇 점이 나올지는 서버가 뽑는다."""
     box = next((b for b in STORE.boxes(me["id"]) if b["id"] == data.get("find")), None)
@@ -804,6 +825,8 @@ ROUTES = {
     "/api/hunt/settle": ("parent", api_hunt_settle),
     "/api/hunt/forget": ("parent", api_hunt_forget),
     "/api/ticket/decide": ("parent", api_ticket_decide),
+    "/api/morning/start": ("child", api_morning_start),
+    "/api/morning/finish": ("child", api_morning_finish),
     "/api/shop/buy": ("child", api_shop_buy),
     "/api/ticket/use": ("child", api_ticket_use),
     "/api/ticket/undo": ("child", api_ticket_undo),

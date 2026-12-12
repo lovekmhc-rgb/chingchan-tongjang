@@ -9,13 +9,15 @@ import secrets
 import sqlite3
 import threading
 
+import morning
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ledger(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   practice   INTEGER NOT NULL DEFAULT 0,
   child      TEXT    NOT NULL,
   points     INTEGER NOT NULL,          -- +받음 / -씀
-  kind       TEXT    NOT NULL,          -- give | request | exchange | shop(이용권 사기)
+  kind       TEXT    NOT NULL,          -- give | request | exchange | shop(이용권 사기) | morning(아침 미션)
   reason     TEXT    NOT NULL,
   actor      TEXT    NOT NULL,          -- 처리한 사람(member id)
   ref_id     INTEGER,                   -- requests.id (있을 때)
@@ -79,6 +81,17 @@ CREATE TABLE IF NOT EXISTS game_runs(
   run        TEXT PRIMARY KEY,
   created_at TEXT NOT NULL
 );
+-- 아침 기상 미션: 평일 아침, 하루에 한 번. 시작한 때(started_at)부터 5분이 지나야 끝낼 수 있고, 끝내면 1점이 들어간다.
+CREATE TABLE IF NOT EXISTS morning(
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  practice   INTEGER NOT NULL DEFAULT 0,
+  child      TEXT    NOT NULL,
+  day        TEXT    NOT NULL,          -- 한국 날짜 YYYY-MM-DD
+  started_at TEXT    NOT NULL,
+  done_at    TEXT,
+  ledger_id  INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS morning_day ON morning(practice, child, day);
 -- 칭찬 가게: 점수로 이용권을 산다. owned(가지고 있음) → asked("사용하기" 누름) → used(아빠가 확인함).
 -- 아빠가 "다음에"를 누르면 다시 owned 로 돌아간다.
 CREATE TABLE IF NOT EXISTS tickets(
@@ -120,6 +133,11 @@ TREASURE_MAX = 3
 HUNT_DEFAULT = 30     # 보물찾기 시간(분): 기본 / 가장 짧게 / 가장 길게
 HUNT_SHORTEST = 5
 HUNT_LONGEST = 180
+MORNING_START = (6, 0)    # 아침 미션이 보이는 때 (한국 시간, 평일만)
+MORNING_END = (7, 30)     # 이 시각이 지나면 카드가 사라진다
+MORNING_MIN = 5 * 60      # 시작한 뒤 이만큼(초)은 지나야 끝낼 수 있다
+MORNING_POINTS = 1
+KST = datetime.timezone(datetime.timedelta(hours=9))
 MAX_TICKETS = 5       # 아이 한 명이 가지고 있을 수 있는 이용권 수 (쓰기 전 것)
 BOX_KEEP = 24 * 3600  # 스티커를 찍은 뒤 상자를 열 수 있는 시간(초)
 
@@ -167,9 +185,10 @@ def _text(value, what, required=True):
 
 
 class Store:
-    def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT):
+    def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT, morning_wait=MORNING_MIN):
         self.practice = 1 if practice else 0
         self.waits = {"preset": max(0, int(preset_wait)), "custom": max(0, int(custom_wait))}
+        self.morning_wait = max(0, int(morning_wait))    # 아침 미션을 시작한 뒤 끝낼 수 있을 때까지(초)
         self.clock = lambda: datetime.datetime.now(datetime.timezone.utc)   # 검사에서 시계를 바꿔 끼울 수 있게
         # 보물 상자 점수 뽑기. 검사에서 정해진 값으로 바꿔 끼울 수 있게 따로 둔다.
         self.roll = lambda: TREASURE_MIN + secrets.randbelow(TREASURE_MAX - TREASURE_MIN + 1)
@@ -804,6 +823,80 @@ class Store:
                 self.db.execute("UPDATE tickets SET state='owned', asked_at=NULL WHERE id=?", (row["id"],))
             return {"id": row["id"], "child": row["child"], "name": row["name"], "emoji": row["emoji"], "ok": bool(ok)}
 
+    # -- 아침 기상 미션 -------------------------------------------------------
+    def morning_window(self):
+        """지금이 아침 미션 시간인지. 한국 시간 기준, 월~금 06:00~07:30."""
+        now = self.clock().astimezone(KST)
+        start = now.replace(hour=MORNING_START[0], minute=MORNING_START[1], second=0, microsecond=0)
+        end = now.replace(hour=MORNING_END[0], minute=MORNING_END[1], second=0, microsecond=0)
+        is_open = now.weekday() < 5 and start <= now < end
+        return {"open": is_open, "day": now.date(), "left": max(0, int((end - now).total_seconds())) if is_open else 0}
+
+    def morning_row(self, child, day):
+        rows = self._rows("SELECT * FROM morning WHERE practice=? AND child=? AND day=?",
+                          (self.practice, child, str(day)))
+        return rows[0] if rows else None
+
+    def morning_info(self, child):
+        """아이 화면용 아침 미션 상태. 시간이 아니면 open 이 False 다."""
+        win = self.morning_window()
+        info = {"open": win["open"], "left": win["left"], "done": False, "started": False, "wait": 0}
+        if not win["open"]:
+            return info
+        row = self.morning_row(child, win["day"])
+        info["mission"] = morning.public_mission(win["day"])
+        info["points"] = MORNING_POINTS
+        info["min_minutes"] = max(1, self.morning_wait // 60)
+        if row:
+            info["started"] = True
+            info["done"] = bool(row["done_at"])
+            info["wait"] = max(0, self.morning_wait - int((self.clock() - _parse(row["started_at"])).total_seconds()))
+        return info
+
+    def morning_status(self):
+        """엄마 아빠 화면용: 오늘 누가 끝냈는지. (아침 시간이거나 오늘 끝낸 아이가 있을 때만 보인다)"""
+        win = self.morning_window()
+        today = str(self.clock().astimezone(KST).date())
+        rows = self._rows("SELECT child, done_at FROM morning WHERE practice=? AND day=?", (self.practice, today))
+        done = {r["child"]: bool(r["done_at"]) for r in rows}
+        return {"open": win["open"], "day": today, "done": done, "started": [r["child"] for r in rows]}
+
+    def morning_start(self, child):
+        win = self.morning_window()
+        if not win["open"]:
+            raise RuleError("아침 미션은 평일 아침 6시부터 7시 30분까지예요.")
+        with self._tx():
+            row = self.morning_row(child, win["day"])
+            if row:
+                if row["done_at"]:
+                    raise RuleError("오늘 아침 미션은 벌써 끝냈어요!")
+                return
+            self.db.execute("INSERT INTO morning(practice, child, day, started_at) VALUES (?,?,?,?)",
+                            (self.practice, child, str(win["day"]), self._stamp()))
+
+    def morning_finish(self, child, answers):
+        """퀴즈 답을 확인하고, 5분이 지났으면 1점을 준다. 돌려주는 값: {"ok": bool, "wrong": [번호...]}"""
+        win = self.morning_window()
+        if not win["open"]:
+            raise RuleError("아침 미션 시간이 지났어요.")
+        with self._tx():
+            row = self.morning_row(child, win["day"])
+            if row is None:
+                raise RuleError("먼저 아침 미션을 시작해요!")
+            if row["done_at"]:
+                raise RuleError("오늘 아침 미션은 벌써 끝냈어요!")
+            wait = self.morning_wait - int((self.clock() - _parse(row["started_at"])).total_seconds())
+            if wait > 0:
+                raise RuleError(f"아직이에요! 몸을 더 움직여 봐요. {wait_text(wait)} 뒤에 끝낼 수 있어요.")
+            wrong = morning.check_answers(win["day"], answers)
+            if wrong:
+                return {"ok": False, "wrong": wrong}
+            cur = self.db.execute(
+                "INSERT INTO ledger(practice, child, points, kind, reason, actor, created_at) VALUES (?,?,?,?,?,?,?)",
+                (self.practice, child, MORNING_POINTS, "morning", "☀️ 아침 미션", "morning", _now()))
+            self.db.execute("UPDATE morning SET done_at=?, ledger_id=? WHERE id=?", (self._stamp(), cur.lastrowid, row["id"]))
+            return {"ok": True, "wrong": [], "points": MORNING_POINTS, "balance": self.balance(child)}
+
     # -- 연습 기록 지우기 ----------------------------------------------------
     def clear_practice(self):
         if not self.practice:
@@ -814,3 +907,4 @@ class Store:
             self.db.execute("DELETE FROM finds WHERE practice=1")
             self.db.execute("DELETE FROM hunts WHERE practice=1")
             self.db.execute("DELETE FROM tickets WHERE practice=1")
+            self.db.execute("DELETE FROM morning WHERE practice=1")
