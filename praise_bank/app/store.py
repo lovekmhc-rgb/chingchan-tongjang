@@ -135,9 +135,10 @@ HUNT_DEFAULT = 30     # 보물찾기 시간(분): 기본 / 가장 짧게 / 가�
 HUNT_SHORTEST = 5
 HUNT_LONGEST = 180
 MORNING_OFF_WEEKDAY = 5    # 쉬는 요일 (월=0 … 토=5, 일=6)
-MORNING_STEPS = 50         # 끝내려면 걸어야 하는 걸음 수 (시작한 뒤부터 센다)
+MORNING_STEPS = 40         # 끝내려면 걸어야 하는 걸음 수 (시작한 뒤부터 센다)
 MORNING_START = (6, 0)    # 아침 미션이 보이는 때 (한국 시간, 토요일은 쉼)
 MORNING_END = (7, 30)     # 이 시각이 지나면 카드가 사라진다
+MORNING_GRACE = 5 * 60     # 7시 30분 전에 시작했으면 이만큼(초) 더 끝낼 수 있다 (센서가 늦게 올라와서)
 MORNING_MIN = 5 * 60      # 시작한 뒤 이만큼(초)은 지나야 끝낼 수 있다
 MORNING_POINTS = 1
 KST = datetime.timezone(datetime.timedelta(hours=9))
@@ -188,10 +189,11 @@ def _text(value, what, required=True):
 
 
 class Store:
-    def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT, morning_wait=MORNING_MIN, morning_anytime=False):
+    def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT, morning_wait=MORNING_MIN, morning_anytime=False, morning_extra=None):
         self.practice = 1 if practice else 0
         self.waits = {"preset": max(0, int(preset_wait)), "custom": max(0, int(custom_wait))}
         self.steps_reader = None    # 아이 id 를 받아 폰의 걸음 수 센서 값(정수)을 돌려주는 함수. 못 읽으면 None
+        self.morning_extra = morning_extra    # 그날만: 이 시각(한국 시간, datetime)까지 아침 미션을 연다
         self.morning_anytime = bool(morning_anytime)    # 시험용: 요일·시간 상관없이 아침 미션을 연다
         self.morning_wait = max(0, int(morning_wait))    # 아침 미션을 시작한 뒤 끝낼 수 있을 때까지(초)
         self.clock = lambda: datetime.datetime.now(datetime.timezone.utc)   # 검사에서 시계를 바꿔 끼울 수 있게
@@ -837,9 +839,30 @@ class Store:
         start = now.replace(hour=MORNING_START[0], minute=MORNING_START[1], second=0, microsecond=0)
         end = now.replace(hour=MORNING_END[0], minute=MORNING_END[1], second=0, microsecond=0)
         if self.morning_anytime:
-            return {"open": True, "day": now.date(), "left": 3600}
-        is_open = now.weekday() != MORNING_OFF_WEEKDAY and start <= now < end
-        return {"open": is_open, "day": now.date(), "left": max(0, int((end - now).total_seconds())) if is_open else 0}
+            return {"open": True, "grace": False, "day": now.date(), "left": 3600}
+        extra = self.morning_extra
+        if extra and now.date() == extra.date() and now < extra:
+            return {"open": True, "grace": False, "day": now.date(), "left": max(0, int((extra - now).total_seconds()))}
+        if extra and now.date() == extra.date():
+            end = max(end, extra)
+        on_day = now.weekday() != MORNING_OFF_WEEKDAY or (extra is not None and now.date() == extra.date())
+        is_open = on_day and start <= now < end
+        grace = on_day and not is_open and end <= now < end + datetime.timedelta(seconds=MORNING_GRACE)
+        return {"open": is_open, "grace": grace, "day": now.date(), "left": max(0, int((end - now).total_seconds())) if is_open else 0}
+
+    def _morning_active(self, win, child, starting=False):
+        """아침 미션을 할 수 있는지. 시간이 지났어도 그 전에 시작해 아직 못 끝낸 아이는 몇 분 더 끝낼 수 있다."""
+        if win["open"]:
+            return True
+        if win.get("grace") and not starting:
+            row = self.morning_row(child, win["day"])
+            return bool(row and not row["done_at"])
+        return False
+
+    def reopen_morning(self, day):
+        """그날 시작만 하고 못 끝낸 진짜 기록을 지워 처음부터 다시 할 수 있게 한다."""
+        with self._tx():
+            self.db.execute("DELETE FROM morning WHERE practice=? AND day=? AND done_at IS NULL", (self.practice, str(day)))
 
     def morning_row(self, child, day):
         rows = self._rows("SELECT * FROM morning WHERE practice=? AND child=? AND day=?",
@@ -871,8 +894,10 @@ class Store:
         """아이 화면용 아침 미션 상태. 시간이 아니면 open 이 False 다."""
         win = self.morning_window()
         info = {"open": win["open"], "left": win["left"], "done": False, "started": False, "wait": 0}
-        if not win["open"]:
+        if not self._morning_active(win, child):
             return info
+        info["open"] = True
+        info["left"] = max(win["left"], 60)
         row = self.morning_row(child, win["day"])
         info["mission"] = morning.public_mission(win["day"])
         info["points"] = MORNING_POINTS
@@ -913,7 +938,7 @@ class Store:
     def morning_finish(self, child, answers):
         """퀴즈 답을 확인하고, 5분이 지났으면 1점을 준다. 돌려주는 값: {"ok": bool, "wrong": [번호...]}"""
         win = self.morning_window()
-        if not win["open"]:
+        if not self._morning_active(win, child):
             raise RuleError("아침 미션 시간이 지났어요.")
         with self._tx():
             row = self.morning_row(child, win["day"])
@@ -941,7 +966,7 @@ class Store:
     def morning_ask(self, child, answers):
         """걸음 수를 읽을 수 없을 때: 퀴즈를 맞히면 엄마 아빠에게 대신 확인해 달라는 요청을 만든다."""
         win = self.morning_window()
-        if not win["open"]:
+        if not self._morning_active(win, child):
             raise RuleError("아침 미션 시간이 지났어요.")
         with self._tx():
             row = self.morning_row(child, win["day"])
@@ -950,7 +975,7 @@ class Store:
             if row["done_at"]:
                 raise RuleError("오늘 아침 미션은 벌써 끝냈어요!")
             if self._steps_progress(row, child)["ok"]:
-                raise RuleError("걸음 수가 읽히고 있어요. 50걸음을 걸어 봐요!")
+                raise RuleError("걸음 수가 읽히고 있어요. 40걸음을 걸어 봐요!")
             if morning.check_answers(win["day"], answers):
                 raise RuleError("퀴즈를 먼저 모두 맞혀요!")
             if len(self.pending(child)) >= MAX_PENDING:

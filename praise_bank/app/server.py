@@ -153,6 +153,14 @@ POINT_VALUE = int(OPTIONS.get("point_value") or 100)
 GAME_TOKEN = str(OPTIONS.get("game_token") or "").strip()     # 게임 완주 신고 비밀 값 (비우면 입구가 닫힌다)
 GAME_POINTS = 1                                                # 게임 완주 한 번에 달라고 하는 점수
 ALLOW_MINUS = bool(OPTIONS.get("allow_minus"))
+# 설정 morning_extra: "2026-12-13 08:00" 처럼 적으면 그 날만 그 시각(한국 시간)까지 아침 미션을 연다. 다른 날에는 아무 일도 없다.
+_extra = None
+_extra_text = str(OPTIONS.get("morning_extra") or "").strip()
+if _extra_text:
+    try:
+        _extra = datetime.datetime.strptime(_extra_text, "%Y-%m-%d %H:%M").replace(tzinfo=datetime.timezone(datetime.timedelta(hours=9)))
+    except ValueError:
+        _extra = None
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STORE = Store(
     str(DATA_DIR / "praise_bank.db"),
@@ -162,6 +170,7 @@ STORE = Store(
     custom_wait=int(os.environ.get("REQUEST_WAIT_CUSTOM", CUSTOM_WAIT)),
     morning_wait=int(os.environ.get("MORNING_WAIT", "0")),
     morning_anytime=bool(OPTIONS.get("morning_anytime")),
+    morning_extra=_extra,
 )
 # 설정 reset_real_data 에 새 글자(예: 날짜)를 적으면 진짜 기록을 한 번 지우고 처음부터 시작한다.
 # 지우기 전에 저장 파일을 복사해 둔다. 같은 글자가 그대로 있으면 다시 지우지 않는다. (연습 모드에서는 하지 않는다)
@@ -177,6 +186,13 @@ if _reset and not STORE.practice:
         STORE.clear_real()
         _marker.write_text(_reset, encoding="utf-8")
         log(f"[초기화] 진짜 기록을 지우고 처음부터 시작했어요. (백업: {_backup.name})")
+# 시험하려고 연 날에는 시작만 하고 못 끝낸 기록을 한 번 지워, 처음부터 다시 할 수 있게 한다. (같은 설정으로는 한 번만)
+if _extra is not None and not STORE.practice:
+    _emarker = DATA_DIR / "morning_extra_done.txt"
+    if (_emarker.read_text(encoding="utf-8").strip() if _emarker.exists() else "") != _extra_text:
+        STORE.reopen_morning(_extra.date())
+        _emarker.write_text(_extra_text, encoding="utf-8")
+        log("[아침 미션] 오늘 시작만 하고 못 끝낸 기록을 지우고 다시 열었어요.")
 if not ADDON and os.environ.get("FAKE_NOW"):
     # PC 에서 개발할 때만: 시계를 이 시각(예: 2026-12-14T06:30:00+09:00)부터 흐르게 한다. 아침 미션 시험용.
     _skew = datetime.datetime.fromisoformat(os.environ["FAKE_NOW"]) - datetime.datetime.now(datetime.timezone.utc)

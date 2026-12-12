@@ -1,5 +1,5 @@
 name: "칭찬통장"
-version: "0.8.1"
+version: "0.8.2"
 slug: "praise_bank"
 description: "우리 가족 칭찬 점수 통장 (뼈대)"
 arch:
@@ -61,6 +61,7 @@ schema:
   game_token: password?
   morning_anytime: bool?
   reset_real_data: str?
+  morning_extra: str?
   members:
     - id: str
       name: str

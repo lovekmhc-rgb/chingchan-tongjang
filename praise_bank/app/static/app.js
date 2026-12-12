@@ -165,14 +165,14 @@ function morningChild(mo) {
   const move = mo.mission.move;
   if (!mo.started) {
     return [
-      el("p", {}, "일찍 일어났구나! 👏 퀴즈를 풀고, 휴대폰을 가지고 " + (mo.steps_needed || 50) + "걸음을 걸으면 " + (mo.points || 1) + "점을 받아요."),
+      el("p", {}, "일찍 일어났구나! 👏 퀴즈를 풀고, 휴대폰을 가지고 " + (mo.steps_needed || 40) + "걸음을 걸으면 " + (mo.points || 1) + "점을 받아요."),
       el("p", { class: "muted" }, "오늘 미션: " + move.emoji + " " + move.title),
       el("button", { type: "button", class: "primary", onclick: () => { morningForm.answers = []; morningForm.wrong = []; act("api/morning/start", {}, "좋아요! 몸을 깨워 봐요 💪"); } }, "미션 시작!"),
     ];
   }
   const quiz = mo.mission.quiz;
   const status = el("p", { class: "label" });
-  const need = mo.steps_needed || 50;
+  const need = mo.steps_needed || 40;
   const steps = mo.steps || 0;
   const stepBox = mo.steps_ok === false
     ? el("p", { class: "label" }, "👣 걸음 수를 읽을 수 없어요. 퀴즈를 다 맞히면 엄마 아빠에게 확인을 부탁할 수 있어요.")
@@ -201,7 +201,7 @@ function morningChild(mo) {
         toast("🎉 아침 미션 성공! +" + data.result.points + "점");
         state = data.state; render();
       } else if (data.result && (data.result.short || data.result.nosensor)) {
-        toast(data.result.short ? "아직 " + data.result.short + "걸음 남았어요! 더 걸어요 👣" : "걸음 수를 읽을 수 없어요. 확인 단추가 나올 거예요.", true);
+        toast(data.result.short ? "아직 " + data.result.short + "걸음 남았어요! 더 걸어요 👣 (숫자가 올라오는 데 1분쯤 걸려요. 잠깐 뒤에 다시 눌러 봐요)" : "걸음 수를 읽을 수 없어요. 확인 단추가 나올 거예요.", true);
         state = data.state || state; render();
       } else {
         const wrong = (data.result && data.result.wrong) || [];
@@ -661,7 +661,7 @@ function renderChild() {
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
-  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 퀴즈를 풀고 50걸음을 걸으면 1점!
+  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 퀴즈를 풀고 40걸음을 걸으면 1점!
   const mo = state.morning || {};
   section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title, st: mo.steps, so: mo.steps_ok,
                                       a: morningForm.answers, w: morningForm.wrong }, () => morningChild(mo));

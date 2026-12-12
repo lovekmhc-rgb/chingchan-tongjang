@@ -817,15 +817,15 @@ def test_morning(tmp):
     ok(res["ok"] is False and res["wrong"] == [0, 1, 2] and store.balance("kid1") == 0, "틀리면 점수가 안 들어가고 틀린 문제를 알려 준다")
     res = store.morning_finish("kid1", [good[0], bad[1], good[2]])
     ok(res["wrong"] == [1], "틀린 문제만 알려 준다")
-    ok(store.morning_info("kid1")["steps"] == 0 and store.morning_info("kid1")["steps_needed"] == 50, "시작할 때는 0걸음으로 보인다")
+    ok(store.morning_info("kid1")["steps"] == 0 and store.morning_info("kid1")["steps_needed"] == 40, "시작할 때는 0걸음으로 보인다")
     res = store.morning_finish("kid1", good)
-    ok(res["ok"] is False and res.get("short") == 50 and store.balance("kid1") == 0, "퀴즈를 맞혀도 걷지 않으면 성공이 아니다")
-    steps["n"] = 1049
-    ok(store.morning_info("kid1")["steps"] == 49 and store.morning_finish("kid1", good).get("short") == 1, "49걸음이면 1걸음 남았다고 알려 준다")
+    ok(res["ok"] is False and res.get("short") == 40 and store.balance("kid1") == 0, "퀴즈를 맞혀도 걷지 않으면 성공이 아니다")
+    steps["n"] = 1039
+    ok(store.morning_info("kid1")["steps"] == 39 and store.morning_finish("kid1", good).get("short") == 1, "39걸음이면 1걸음 남았다고 알려 준다")
     ok(refused(store.morning_ask, "kid1", good), "걸음 수가 읽히면 대신 확인을 부탁할 수 없다")
-    steps["n"] = 1050
+    steps["n"] = 1040
     ok(store.morning_finish("kid1", bad)["wrong"] == [0, 1, 2], "걸음을 채워도 퀴즈를 틀리면 점수가 없다")
-    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 1, "퀴즈를 맞히고 50걸음을 걸으면 1점이 들어간다")
+    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 1, "퀴즈를 맞히고 40걸음을 걸으면 1점이 들어간다")
     ok(any(h["kind"] == "morning" and h["points"] == 1 for h in store.history("kid1")), "점수 일기에 아침 미션이 남는다")
     ok(refused(store.morning_finish, "kid1", good) and refused(store.morning_start, "kid1") and store.balance("kid1") == 1,
        "같은 날 두 번은 받을 수 없다")
@@ -859,6 +859,24 @@ def test_morning(tmp):
     ok(not store.morning_info("kid1")["open"], "일요일도 7시 30분이 지나면 닫힌다")
     at(18, 7, 29)
     ok(store.morning_info("kid1")["open"], "금요일에는 열린다")
+    steps["n"] = 2000
+    store.morning_start("kid1")
+    at(18, 7, 33)
+    ok(store.morning_info("kid1")["open"], "7시 30분 전에 시작했으면 몇 분 더 보인다")
+    ok(refused(store.morning_start, "kid2"), "7시 30분 뒤에는 새로 시작할 수 없다")
+    steps["n"] = 2040
+    good18 = [q["answer"] for q in morning.mission_for(dt.date(2026, 12, 18))["quiz"]]
+    ok(store.morning_finish("kid1", good18)["ok"], "7시 30분 뒤라도 시작해 둔 아이는 끝낼 수 있다")
+    at(18, 7, 36)
+    ok(not store.morning_info("kid2")["open"] and not store.morning_info("kid1")["open"], "5분이 지나면 닫힌다")
+    store.morning_extra = dt.datetime(2026, 12, 12, 8, 0, tzinfo=dt.timezone(dt.timedelta(hours=9)))
+    at(12, 7, 50)
+    ok(store.morning_info("kid1")["open"], "그날만 연 설정이면 토요일 7시 50분에도 열린다")
+    at(12, 8, 6)
+    ok(not store.morning_info("kid1")["open"], "정한 시각이 지나면 닫힌다")
+    at(13, 7, 50)
+    ok(not store.morning_info("kid1")["open"], "다른 날에는 그대로다")
+    store.morning_extra = None
     ok(morning.mission_for(dt.date(2026, 12, 14)) == morning.mission_for(dt.date(2026, 12, 14))
        and morning.mission_for(dt.date(2026, 12, 14))["move"] != morning.mission_for(dt.date(2026, 12, 15))["move"],
        "미션은 날짜마다 바뀌고 하루 동안은 같다")
@@ -881,7 +899,7 @@ def test_morning(tmp):
         code, data = kid1.call("/api/morning/finish", {"answers": bad})
         ok(code == 200 and data["result"]["ok"] is False and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 틀리면 점수가 없다")
         code, data = kid1.call("/api/morning/finish", {"answers": good})
-        ok(code == 200 and data["result"].get("short") == 50 and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 퀴즈를 맞혀도 걸음이 모자라면 점수가 없다")
+        ok(code == 200 and data["result"].get("short") == 40 and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 퀴즈를 맞혀도 걸음이 모자라면 점수가 없다")
         ok(kid1.state()["morning"]["steps"] == 0 and kid1.state()["morning"]["steps_ok"], "서버: 걸음 수가 화면 정보에 있다")
         ok(kid1.call("/api/morning/ask", {"answers": good})[0] == 400, "서버: 걸음 수가 읽히면 대신 확인을 부탁할 수 없다")
     finally:
