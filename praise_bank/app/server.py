@@ -163,6 +163,20 @@ STORE = Store(
     morning_wait=int(os.environ.get("MORNING_WAIT", "0")),
     morning_anytime=bool(OPTIONS.get("morning_anytime")),
 )
+# 설정 reset_real_data 에 새 글자(예: 날짜)를 적으면 진짜 기록을 한 번 지우고 처음부터 시작한다.
+# 지우기 전에 저장 파일을 복사해 둔다. 같은 글자가 그대로 있으면 다시 지우지 않는다. (연습 모드에서는 하지 않는다)
+_reset = str(OPTIONS.get("reset_real_data") or "").strip()
+_marker = DATA_DIR / "reset_done.txt"
+if _reset and not STORE.practice:
+    _done = _marker.read_text(encoding="utf-8").strip() if _marker.exists() else ""
+    if _done != _reset:
+        import shutil
+        _backup = DATA_DIR / ("praise_bank.before-reset-" + re.sub(r"[^0-9A-Za-z_-]+", "", _reset)[:30] + ".db")
+        STORE.db.execute("PRAGMA wal_checkpoint(FULL)")
+        shutil.copy2(DATA_DIR / "praise_bank.db", _backup)
+        STORE.clear_real()
+        _marker.write_text(_reset, encoding="utf-8")
+        log(f"[초기화] 진짜 기록을 지우고 처음부터 시작했어요. (백업: {_backup.name})")
 if not ADDON and os.environ.get("FAKE_NOW"):
     # PC 에서 개발할 때만: 시계를 이 시각(예: 2026-12-14T06:30:00+09:00)부터 흐르게 한다. 아침 미션 시험용.
     _skew = datetime.datetime.fromisoformat(os.environ["FAKE_NOW"]) - datetime.datetime.now(datetime.timezone.utc)

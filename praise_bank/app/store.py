@@ -962,6 +962,14 @@ class Store:
             self.db.execute("UPDATE morning SET done_at=? WHERE id=?", (self._stamp(), row["id"]))
             return {"id": cur.lastrowid, "child": child, "points": MORNING_POINTS, "reason": reason}
 
+    # -- 진짜 기록 처음부터 다시 시작 (설정 reset_real_data 로 한 번만) -------------
+    def clear_real(self):
+        if self.practice:
+            raise RuleError("진짜 모드에서만 쓸 수 있어요.")
+        with self._tx():
+            for table in ("ledger", "requests", "finds", "hunts", "tickets", "morning"):
+                self.db.execute(f"DELETE FROM {table} WHERE practice=0")
+
     # -- 연습 기록 지우기 ----------------------------------------------------
     def clear_practice(self):
         if not self.practice:

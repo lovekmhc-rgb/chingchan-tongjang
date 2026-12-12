@@ -906,6 +906,48 @@ def test_morning(tmp):
         proc.kill()
 
 
+def test_reset(tmp):
+    print("[11] 진짜 기록 처음부터 다시 시작 (reset_real_data)")
+    os.makedirs(tmp + "/r")
+    opts = {"members": MEMBERS, "practice_mode": False, "reset_real_data": "t1"}
+
+    def run(options, extra=None):
+        proc, base = start(options, tmp + "/r", extra)
+        return proc, Client(base, "dad")
+
+    proc, dad = run({"members": MEMBERS, "practice_mode": False})
+    try:
+        dad.call("/api/give", {"child": "kid1", "points": 2, "reason": "시험"})
+        ok(bal(dad.state(), "kid1")["balance"] == 2, "지우기 전에는 2점")
+    finally:
+        proc.kill()
+    proc, dad = run(opts)
+    try:
+        ok(bal(dad.state(), "kid1")["balance"] == 0, "설정에 글자를 적고 시작하면 0점으로 돌아간다")
+        ok(any(f.startswith("praise_bank.before-reset-t1") for f in os.listdir(tmp + "/r")), "지우기 전 저장 파일이 복사돼 있다")
+        dad.call("/api/give", {"child": "kid1", "points": 1, "reason": "다시"})
+    finally:
+        proc.kill()
+    proc, dad = run(opts)
+    try:
+        ok(bal(dad.state(), "kid1")["balance"] == 1, "같은 글자로 다시 시작해도 또 지우지 않는다")
+    finally:
+        proc.kill()
+    opts["reset_real_data"] = "t2"
+    proc, dad = run(opts)
+    try:
+        ok(bal(dad.state(), "kid1")["balance"] == 0, "다른 글자를 적으면 다시 한 번 지운다")
+    finally:
+        proc.kill()
+    os.makedirs(tmp + "/r2")
+    Path(tmp, "r2", "options.json").write_text("{}", encoding="utf-8")
+    proc, base = start({"members": MEMBERS, "practice_mode": True, "reset_real_data": "p"}, tmp + "/r2")
+    try:
+        ok(not any("before-reset" in f for f in os.listdir(tmp + "/r2")), "연습 모드에서는 지우지 않는다")
+    finally:
+        proc.kill()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_flow(tmp)
@@ -925,4 +967,6 @@ if __name__ == "__main__":
         test_shop(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_morning(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_reset(tmp)
     print(f"\n모두 통과 ({checks}개)")
