@@ -578,7 +578,7 @@ function renderChild() {
       el("button", {
         type: "button", class: "small primary", disabled: available < it.price,
         onclick: () => act("api/shop/buy", { item: it.key }, it.name + "을 샀어요! 🎟️"),
-      }, available < it.price ? "점수가 모자라요" : "사요")));
+      }, available < it.price ? "점수가 모자라요" : "사기")));
     const mine = tickets.map((t) => el("li", {},
       el("span", { class: "what" }, "🎟️ " + t.emoji + " " + t.name + (t.state === "asked" ? " · 아빠 확인을 기다려요" : "")),
       t.state === "asked"
