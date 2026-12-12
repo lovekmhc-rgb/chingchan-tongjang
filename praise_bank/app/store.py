@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS ledger(
   practice   INTEGER NOT NULL DEFAULT 0,
   child      TEXT    NOT NULL,
   points     INTEGER NOT NULL,          -- +받음 / -씀
-  kind       TEXT    NOT NULL,          -- give | request | exchange
+  kind       TEXT    NOT NULL,          -- give | request | exchange | shop(이용권 사기)
   reason     TEXT    NOT NULL,
   actor      TEXT    NOT NULL,          -- 처리한 사람(member id)
   ref_id     INTEGER,                   -- requests.id (있을 때)
@@ -79,6 +79,24 @@ CREATE TABLE IF NOT EXISTS game_runs(
   run        TEXT PRIMARY KEY,
   created_at TEXT NOT NULL
 );
+-- 칭찬 가게: 점수로 이용권을 산다. owned(가지고 있음) → asked("사용하기" 누름) → used(아빠가 확인함).
+-- 아빠가 "다음에"를 누르면 다시 owned 로 돌아간다.
+CREATE TABLE IF NOT EXISTS tickets(
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  practice   INTEGER NOT NULL DEFAULT 0,
+  child      TEXT    NOT NULL,
+  item       TEXT    NOT NULL,          -- 가게 물건 아이디
+  name       TEXT    NOT NULL,
+  emoji      TEXT    NOT NULL DEFAULT '',
+  price      INTEGER NOT NULL,
+  state      TEXT    NOT NULL DEFAULT 'owned',   -- owned | asked | used
+  bought_at  TEXT    NOT NULL,
+  asked_at   TEXT,
+  used_at    TEXT,
+  decided_by TEXT,
+  ledger_id  INTEGER
+);
+CREATE INDEX IF NOT EXISTS tickets_child ON tickets(practice, child, state, id);
 CREATE TABLE IF NOT EXISTS devices(
   device TEXT PRIMARY KEY,
   child  TEXT NOT NULL
@@ -102,6 +120,7 @@ TREASURE_MAX = 3
 HUNT_DEFAULT = 30     # 보물찾기 시간(분): 기본 / 가장 짧게 / 가장 길게
 HUNT_SHORTEST = 5
 HUNT_LONGEST = 180
+MAX_TICKETS = 5       # 아이 한 명이 가지고 있을 수 있는 이용권 수 (쓰기 전 것)
 BOX_KEEP = 24 * 3600  # 스티커를 찍은 뒤 상자를 열 수 있는 시간(초)
 
 
@@ -705,6 +724,86 @@ class Store:
         with self._tx():
             self.db.execute("DELETE FROM devices")
 
+    # -- 칭찬 가게 (이용권) ---------------------------------------------------
+    def tickets(self, child=None, states=("owned", "asked")):
+        marks = ",".join("?" * len(states))
+        sql = ("SELECT id, child, item, name, emoji, price, state, bought_at, asked_at, used_at "
+               f"FROM tickets WHERE practice=? AND state IN ({marks})")
+        args = [self.practice, *states]
+        if child:
+            sql += " AND child=?"
+            args.append(child)
+        return self._rows(sql + " ORDER BY id", args)
+
+    def recent_used(self, child, limit=5):
+        return self._rows(
+            "SELECT id, name, emoji, used_at FROM tickets WHERE practice=? AND child=? AND state='used' "
+            "ORDER BY used_at DESC, id DESC LIMIT ?", (self.practice, child, limit))
+
+    def asked_tickets(self):
+        """아빠 엄마가 확인해 줄 이용권 (사용하기를 누른 것)."""
+        return self.tickets(None, ("asked",))
+
+    def buy_ticket(self, child, item):
+        """점수로 이용권을 산다. item 은 서버가 가게 목록에서 골라 준 것 {key, name, emoji, price}."""
+        price = _int(item["price"], "값")
+        if price < 1:
+            raise RuleError("이용권 값이 이상해요.")
+        with self._tx():
+            if len(self.tickets(child)) >= MAX_TICKETS:
+                raise RuleError(f"이용권은 {MAX_TICKETS}장까지 가질 수 있어요. 먼저 사용해 봐요!")
+            available = self.balance(child) - self.reserved(child)
+            if price > available:
+                raise RuleError(f"점수가 모자라요. 지금 쓸 수 있는 점수는 {max(available, 0)}점이에요.")
+            label = f"🎟️ {item['name']} 샀어요"
+            cur = self.db.execute(
+                "INSERT INTO ledger(practice, child, points, kind, reason, actor, created_at) "
+                "VALUES (?,?,?,?,?,?,?)", (self.practice, child, -price, "shop", label, child, _now()))
+            ledger_id = cur.lastrowid
+            cur = self.db.execute(
+                "INSERT INTO tickets(practice, child, item, name, emoji, price, bought_at, ledger_id) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (self.practice, child, item["key"], item["name"], item.get("emoji", ""), price, _now(), ledger_id))
+            return {"id": cur.lastrowid, "child": child, "name": item["name"], "emoji": item.get("emoji", ""),
+                    "price": price, "balance": self.balance(child)}
+
+    def use_ticket(self, child, ticket_id):
+        """아이가 "사용하기"를 누른다. 아빠가 확인할 때까지 기다린다."""
+        with self._tx():
+            row = self.db.execute(
+                "SELECT * FROM tickets WHERE id=? AND practice=? AND child=?",
+                (_int(ticket_id, "번호"), self.practice, child)).fetchone()
+            if row is None or row["state"] == "used":
+                raise RuleError("쓸 수 있는 이용권이 아니에요.")
+            if row["state"] == "asked":
+                raise RuleError("벌써 사용하기를 눌렀어요. 아빠 확인을 기다려요!")
+            self.db.execute("UPDATE tickets SET state='asked', asked_at=? WHERE id=?", (_now(), row["id"]))
+            return {"id": row["id"], "child": child, "name": row["name"], "emoji": row["emoji"]}
+
+    def cancel_ticket_use(self, child, ticket_id):
+        """사용하기를 눌렀다가 마음이 바뀌면 되돌린다."""
+        with self._tx():
+            cur = self.db.execute(
+                "UPDATE tickets SET state='owned', asked_at=NULL WHERE id=? AND practice=? AND child=? AND state='asked'",
+                (_int(ticket_id, "번호"), self.practice, child))
+            if cur.rowcount == 0:
+                raise RuleError("되돌릴 수 있는 게 없어요.")
+
+    def decide_ticket(self, ticket_id, ok, actor):
+        """부모 확인. ok 면 사용 끝(used), 아니면 "다음에" 하고 아이가 다시 가진다."""
+        with self._tx():
+            row = self.db.execute(
+                "SELECT * FROM tickets WHERE id=? AND practice=? AND state='asked'",
+                (_int(ticket_id, "번호"), self.practice)).fetchone()
+            if row is None:
+                raise RuleError("벌써 답했거나 없는 거예요.")
+            if ok:
+                self.db.execute("UPDATE tickets SET state='used', used_at=?, decided_by=? WHERE id=?",
+                                (_now(), actor, row["id"]))
+            else:
+                self.db.execute("UPDATE tickets SET state='owned', asked_at=NULL WHERE id=?", (row["id"],))
+            return {"id": row["id"], "child": row["child"], "name": row["name"], "emoji": row["emoji"], "ok": bool(ok)}
+
     # -- 연습 기록 지우기 ----------------------------------------------------
     def clear_practice(self):
         if not self.practice:
@@ -714,3 +813,4 @@ class Store:
             self.db.execute("DELETE FROM requests WHERE practice=1")
             self.db.execute("DELETE FROM finds WHERE practice=1")
             self.db.execute("DELETE FROM hunts WHERE practice=1")
+            self.db.execute("DELETE FROM tickets WHERE practice=1")

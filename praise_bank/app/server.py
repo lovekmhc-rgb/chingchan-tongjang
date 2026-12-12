@@ -109,6 +109,14 @@ DEFAULT_TREASURES = [
 ]
 
 
+# 칭찬 가게: 점수로 사는 이용권. key 는 바꾸지 않는 이름표, 나머지는 화면에 보이는 모양과 값(점수).
+# 값은 아이들과 아빠가 정한 대로 여기서 바꾼다.
+SHOP = [
+    {"key": "game30", "name": "게임 30분권", "emoji": "🎮", "price": 5},
+]
+SHOP_BY_KEY = {i["key"]: i for i in SHOP}
+
+
 def load_treasures(options):
     raw_list = options.get("treasures")
     if not raw_list:
@@ -420,6 +428,7 @@ def build_state(me):
         "allow_minus": ALLOW_MINUS,
         "names": {**{m["id"]: m["name"] for m in MEMBERS}, "treasure": "보물 상자"},
         "hunt": hunt_state(me),
+        "shop": SHOP,
         "children": [
             {
                 "id": k["id"],
@@ -438,6 +447,10 @@ def build_state(me):
     if not is_parent:
         state["decisions"] = STORE.recent_decisions(me["id"])
         state["cooldown"] = STORE.cooldown(me["id"])   # 다시 보낼 수 있을 때까지 남은 초
+        state["tickets"] = STORE.tickets(me["id"])
+        state["used_tickets"] = STORE.recent_used(me["id"])
+    else:
+        state["tickets"] = STORE.tickets()                # 아이들이 가진 이용권 (확인할 것은 state="asked")
     if not ADDON:
         state["members"] = [{"id": m["id"], "name": m["name"], "role": m["role"]} for m in MEMBERS]
     return state
@@ -711,6 +724,36 @@ def api_cancel(me, data):
     push_sensors()
 
 
+def _ticket_note(ticket):
+    return f"{ticket['emoji']} {ticket['name']}".strip()
+
+
+def api_shop_buy(me, data):
+    item = SHOP_BY_KEY.get(data.get("item"))
+    if item is None:
+        raise RuleError("가게에 없는 물건이에요.")
+    ticket = STORE.buy_ticket(me["id"], item)
+    announce("shop_buy", me, me, -ticket["price"], _ticket_note(ticket), balance=ticket["balance"])
+    return {"ticket": ticket}
+
+
+def api_ticket_use(me, data):
+    ticket = STORE.use_ticket(me["id"], data.get("id"))
+    announce("ticket_use", me, me, 0, _ticket_note(ticket))
+
+
+def api_ticket_undo(me, data):
+    STORE.cancel_ticket_use(me["id"], data.get("id"))
+    push_sensors()
+
+
+def api_ticket_decide(me, data):
+    ok = bool(data.get("ok"))
+    ticket = STORE.decide_ticket(data.get("id"), ok, me["id"])
+    kid = BY_ID.get(ticket["child"], {"id": ticket["child"], "name": ticket["child"], "notify": ""})
+    announce("ticket_ok" if ok else "ticket_later", kid, me, 0, _ticket_note(ticket))
+
+
 def api_hunt_open(me, data):
     """보물 상자 열기. 몇 점이 나올지는 서버가 뽑는다."""
     box = next((b for b in STORE.boxes(me["id"]) if b["id"] == data.get("find")), None)
@@ -760,6 +803,10 @@ ROUTES = {
     "/api/hunt/end": ("parent", api_hunt_end),
     "/api/hunt/settle": ("parent", api_hunt_settle),
     "/api/hunt/forget": ("parent", api_hunt_forget),
+    "/api/ticket/decide": ("parent", api_ticket_decide),
+    "/api/shop/buy": ("child", api_shop_buy),
+    "/api/ticket/use": ("child", api_ticket_use),
+    "/api/ticket/undo": ("child", api_ticket_undo),
     "/api/request": ("child", api_request),
     "/api/cancel": ("child", api_cancel),
     "/api/hunt/open": ("child", api_hunt_open),

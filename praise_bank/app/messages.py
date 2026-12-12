@@ -52,6 +52,27 @@ MESSAGES = {
         "title": "돈으로 바꾸기는 다음에",
         "body": "{points}점 {note}",
     },
+    # 칭찬 가게 (이용권). {reason} 자리에 이용권 이름이 들어간다.
+    "shop_buy": {
+        "to": "parents",
+        "title": "{child}: 이용권을 샀어요",
+        "body": "{reason} · {points}점 (지금 {balance}점)",
+    },
+    "ticket_use": {
+        "to": "parents",
+        "title": "{child}: 이용권을 쓰고 싶어요!",
+        "body": "{reason} — 칭찬통장에서 확인해 주세요",
+    },
+    "ticket_ok": {
+        "to": "child",
+        "title": "이용권 OK! 🎉",
+        "body": "{reason} — 지금 해도 좋아요!",
+    },
+    "ticket_later": {
+        "to": "child",
+        "title": "이용권은 조금 이따가",
+        "body": "{reason} — 이용권은 그대로 있어요. 다음에 다시 눌러 봐요!",
+    },
     # 보물찾기
     "treasure": {
         "to": "parents",

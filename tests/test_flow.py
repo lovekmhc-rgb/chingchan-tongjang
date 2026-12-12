@@ -718,6 +718,63 @@ def test_game_report(tmp):
         proc.kill()
 
 
+def test_shop(tmp):
+    print("[9] 칭찬 가게 — 이용권 사기, 사용하기, 아빠 확인")
+    proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp)
+    try:
+        dad, kid1, kid2 = Client(base, "dad"), Client(base, "kid1"), Client(base, "kid2")
+        ok(dad.state()["shop"][0]["key"] == "game30" and dad.state()["shop"][0]["price"] == 5, "가게에 게임 30분권 5점이 있다")
+        dad.call("/api/give", {"child": "kid1", "points": 4, "reason": "숙제"})
+        ok(kid1.call("/api/shop/buy", {"item": "game30"})[0] == 400 and bal(kid1.state(), "kid1")["balance"] == 4,
+           "점수가 모자라면 못 사고 점수는 그대로다")
+        ok(kid1.call("/api/shop/buy", {"item": "nope"})[0] == 400, "가게에 없는 물건은 못 산다")
+        ok(dad.call("/api/shop/buy", {"item": "game30"})[0] == 403, "부모는 아이 대신 살 수 없다")
+        dad.call("/api/give", {"child": "kid1", "points": 2, "reason": "설거지"})
+        code, data = kid1.call("/api/shop/buy", {"item": "game30"})
+        st = kid1.state()
+        ok(code == 200 and bal(st, "kid1")["balance"] == 1, "사면 5점이 줄어든다")
+        ok(len(st["tickets"]) == 1 and st["tickets"][0]["state"] == "owned", "이용권이 생긴다")
+        ok(any(h["kind"] == "shop" and h["points"] == -5 for h in st["history"]), "점수 일기에 이용권 산 줄이 남는다")
+        ok(len(dad.state()["tickets"]) == 1 and not [t for t in dad.state()["tickets"] if t["state"] == "asked"],
+           "아빠도 아이가 가진 이용권을 볼 수 있다 (확인할 건 아직 없다)")
+        # 돈으로 바꾸는 중인 점수는 쓸 수 없다
+        dad.call("/api/give", {"child": "kid1", "points": 5, "reason": "청소"})
+        kid1.call("/api/request", {"kind": "exchange", "points": 4})
+        ok(kid1.call("/api/shop/buy", {"item": "game30"})[0] == 400, "돈으로 바꾸려고 맡겨 둔 점수로는 못 산다")
+        # 사용하기
+        tid = kid1.state()["tickets"][0]["id"]
+        ok(kid2.call("/api/ticket/use", {"id": tid})[0] == 400, "다른 아이의 이용권은 쓸 수 없다")
+        ok(kid1.call("/api/ticket/use", {"id": tid})[0] == 200, "사용하기를 누르면 아빠 확인을 기다린다")
+        ok(kid1.call("/api/ticket/use", {"id": tid})[0] == 400, "사용하기를 두 번 누를 수는 없다")
+        asked = [t for t in dad.state()["tickets"] if t["state"] == "asked"]
+        ok(len(asked) == 1 and asked[0]["child"] == "kid1", "아빠 화면에 확인할 이용권이 뜬다")
+        _, out = dad.call("/api/dev/outbox")
+        ok("이용권을 쓰고 싶어요" in json.dumps(out, ensure_ascii=False), "아빠 폰 알림이 나간다")
+        ok(kid1.call("/api/ticket/undo", {"id": tid})[0] == 200 and kid1.state()["tickets"][0]["state"] == "owned",
+           "사용하기를 취소하면 다시 내 이용권이 된다")
+        kid1.call("/api/ticket/use", {"id": tid})
+        ok(kid1.call("/api/ticket/decide", {"id": tid, "ok": True})[0] == 403, "아이는 스스로 확인할 수 없다")
+        before = bal(kid1.state(), "kid1")["balance"]
+        ok(dad.call("/api/ticket/decide", {"id": tid, "ok": False})[0] == 200, "아빠가 다음에 하면")
+        st = kid1.state()
+        ok(st["tickets"][0]["state"] == "owned" and bal(st, "kid1")["balance"] == before, "이용권은 그대로 있고 점수는 다시 안 줄어든다")
+        kid1.call("/api/ticket/use", {"id": tid})
+        ok(dad.call("/api/ticket/decide", {"id": tid, "ok": True})[0] == 200, "아빠가 해도 좋다고 하면")
+        st = kid1.state()
+        ok(st["tickets"] == [] and len(st["used_tickets"]) == 1, "이용권은 쓴 것으로 바뀐다")
+        ok(dad.call("/api/ticket/decide", {"id": tid, "ok": True})[0] == 400, "한 번 쓴 이용권은 다시 확인할 수 없다")
+        # 가질 수 있는 수
+        dad.call("/api/give", {"child": "kid2", "points": 30, "reason": "많이 칭찬"})
+        for _ in range(5):
+            ok(kid2.call("/api/shop/buy", {"item": "game30"})[0] == 200, "이용권을 산다")
+        ok(kid2.call("/api/shop/buy", {"item": "game30"})[0] == 400 and bal(kid2.state(), "kid2")["balance"] == 5,
+           "5장을 넘게는 가질 수 없고 점수도 안 줄어든다")
+        dad.call("/api/practice/clear", {})
+        ok(dad.state()["tickets"] == [], "연습 기록을 지우면 이용권도 지워진다")
+    finally:
+        proc.kill()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_flow(tmp)
@@ -733,4 +790,6 @@ if __name__ == "__main__":
         test_treasure_hunt(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_game_report(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_shop(tmp)
     print(f"\n모두 통과 ({checks}개)")

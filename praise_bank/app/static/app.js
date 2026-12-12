@@ -445,6 +445,20 @@ function renderParent() {
   const hp = state.hunt;
   section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices, r: hp.review, t: hp.tally, c: hp.complete }, huntParent);
 
+  const asked = (state.tickets || []).filter((t) => t.state === "asked");
+  const owned = (state.tickets || []).filter((t) => t.state === "owned");
+  section("tickets", "이용권 확인", { a: asked, o: owned }, () => [
+    asked.length ? el("ul", { class: "list" }, asked.map((t) => el("li", {},
+      el("span", { class: "what" }, nameOf(t.child) + " · 🎟️ " + t.emoji + " " + t.name + " 쓰고 싶대요"),
+      el("span", { class: "when" }, when(t.asked_at)),
+      el("button", { type: "button", class: "small primary", onclick: () => act("api/ticket/decide", { id: t.id, ok: true }, "해도 좋다고 했어요.") }, "해도 좋아요"),
+      el("button", { type: "button", class: "small", onclick: () => act("api/ticket/decide", { id: t.id, ok: false }, "다음에 하기로 했어요. 이용권은 그대로예요.") }, "다음에"))))
+      : el("p", { class: "muted" }, "확인할 이용권이 없어요."),
+    owned.length ? el("p", { class: "muted" }, "아이들이 가진 이용권: " +
+      Object.entries(owned.reduce((m, t) => { const k = nameOf(t.child) + " " + t.name; m[k] = (m[k] || 0) + 1; return m; }, {}))
+        .map(([k, n]) => k + " " + n + "장").join(", ")) : null,
+  ]);
+
   section("pending", "아이들이 기다려요", state.pending, () => {
     if (!state.pending.length) return el("p", { class: "muted" }, "기다리는 게 없어요.");
     return el("ul", { class: "list" }, state.pending.map((p) => {
@@ -555,6 +569,32 @@ function renderChild() {
   if (sections.hunt) sections.hunt.node.hidden = !(hc.active || hc.boxes.length || hc.waiting || hc.pending_points);
   autoOpen(hc.boxes);
   checkMisses(hc.misses || []);
+
+  // 칭찬 가게: 점수로 이용권을 사고, 쓰고 싶을 때 "사용하기"를 누르면 아빠가 확인해 줘요.
+  const tickets = state.tickets || [];
+  section("shop", "⭐ 칭찬 가게", { items: state.shop, avail: available, t: tickets, u: state.used_tickets }, () => {
+    const items = (state.shop || []).map((it) => el("li", {},
+      el("span", { class: "what" }, it.emoji + " " + it.name + " · " + it.price + "점"),
+      el("button", {
+        type: "button", class: "small primary", disabled: available < it.price,
+        onclick: () => act("api/shop/buy", { item: it.key }, it.name + "을 샀어요! 🎟️"),
+      }, available < it.price ? "점수가 모자라요" : "사요")));
+    const mine = tickets.map((t) => el("li", {},
+      el("span", { class: "what" }, "🎟️ " + t.emoji + " " + t.name + (t.state === "asked" ? " · 아빠 확인을 기다려요" : "")),
+      t.state === "asked"
+        ? el("button", { type: "button", class: "small", onclick: () => act("api/ticket/undo", { id: t.id }, "사용하기를 취소했어요.") }, "취소")
+        : el("button", { type: "button", class: "small primary", onclick: () => act("api/ticket/use", { id: t.id }, "아빠에게 알렸어요! 기다려 봐요.") }, "사용하기")));
+    const used = (state.used_tickets || []).map((u) => el("li", {},
+      el("span", { class: "what muted" }, "✅ " + u.emoji + " " + u.name + " 썼어요"),
+      el("span", { class: "when" }, when(u.used_at))));
+    return [
+      el("p", { class: "muted" }, "쓸 수 있는 점수 " + available + "점 (이용권은 점수로 사요)"),
+      el("ul", { class: "list" }, items),
+      el("h3", {}, "내 이용권"),
+      mine.length ? el("ul", { class: "list" }, mine) : el("p", { class: "muted" }, "아직 이용권이 없어요."),
+      used.length ? el("ul", { class: "list" }, used) : null,
+    ];
+  });
 
   section("ask", "점수 주세요!", { reasons: state.reasons }, () => {
     const a = form.ask;

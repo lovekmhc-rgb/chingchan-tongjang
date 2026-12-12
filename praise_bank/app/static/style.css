@@ -194,3 +194,5 @@ button.bigbox { font-size: 30px; padding: 14px; animation: wiggle 1.4s ease-in-o
 @keyframes droop { 0% { transform: translateY(-20px) rotate(-12deg); } 30% { transform: translateY(0) rotate(10deg); } 60% { transform: rotate(-6deg); } 100% { transform: rotate(0) translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .chest.sad { animation: none; } }
 .allfound { color: #d9480f; font-family: var(--round); font-size: 30px; }
+
+section h3 { margin: 14px 0 6px; font-size: 1rem; }
