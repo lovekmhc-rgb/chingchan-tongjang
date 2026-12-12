@@ -776,7 +776,7 @@ def test_shop(tmp):
 
 
 def test_morning(tmp):
-    print("[10] 아침 기상 미션 — 평일 6:00~7:30, 5분, 하루 한 번, 1점")
+    print("[10] 아침 기상 미션 — 토요일만 쉼, 6:00~7:30, 5분, 하루 한 번, 1점")
     import datetime as dt
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "praise_bank" / "app"))
     import morning
@@ -831,7 +831,9 @@ def test_morning(tmp):
     at(12, 6, 30)
     ok(not store.morning_info("kid1")["open"], "토요일에는 열리지 않는다")
     at(13, 6, 30)
-    ok(not store.morning_info("kid1")["open"], "일요일에는 열리지 않는다")
+    ok(store.morning_info("kid1")["open"], "일요일에는 열린다")
+    at(13, 7, 30)
+    ok(not store.morning_info("kid1")["open"], "일요일도 7시 30분이 지나면 닫힌다")
     at(18, 7, 29)
     ok(store.morning_info("kid1")["open"], "금요일에는 열린다")
     ok(morning.mission_for(dt.date(2026, 12, 14)) == morning.mission_for(dt.date(2026, 12, 14))

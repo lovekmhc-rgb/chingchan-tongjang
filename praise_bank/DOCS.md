@@ -66,10 +66,10 @@ treasures:
 
 ## 아침 기상 미션
 
-- 평일(월~금) 한국 시간 06:00~07:30 에만 아이 화면에 보여요. 시간은 `store.py` 의 `MORNING_START` `MORNING_END`, 5분은 `MORNING_MIN`, 점수는 `MORNING_POINTS` 에서 바꿔요.
+- 토요일만 빼고(일~금) 한국 시간 06:00~07:30 에만 아이 화면에 보여요. 시간은 `store.py` 의 `MORNING_START` `MORNING_END`, 쉬는 요일은 `MORNING_OFF_WEEKDAY`, 5분은 `MORNING_MIN`, 점수는 `MORNING_POINTS` 에서 바꿔요.
 - 흐름: 미션 시작 → 몸 움직이기(5분) → 퀴즈 3문제 → 모두 맞히면 1점. 하루에 아이마다 한 번만 받아요.
 - 미션 내용과 퀴즈는 `morning.py` 에서 더하거나 고쳐요 (날짜로 골라서 하루 동안은 같은 미션이 나와요).
-- 공휴일과 방학은 구분하지 않아요.
+- 공휴일과 방학은 구분하지 않아요. 토요일만 쉬어요.
 
 ## 칭찬 가게 (이용권)
 

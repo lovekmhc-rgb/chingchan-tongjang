@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS game_runs(
   run        TEXT PRIMARY KEY,
   created_at TEXT NOT NULL
 );
--- 아침 기상 미션: 평일 아침, 하루에 한 번. 시작한 때(started_at)부터 5분이 지나야 끝낼 수 있고, 끝내면 1점이 들어간다.
+-- 아침 기상 미션: 토요일만 빼고 매일 아침, 하루에 한 번. 시작한 때(started_at)부터 5분이 지나야 끝낼 수 있고, 끝내면 1점이 들어간다.
 CREATE TABLE IF NOT EXISTS morning(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   practice   INTEGER NOT NULL DEFAULT 0,
@@ -133,7 +133,8 @@ TREASURE_MAX = 3
 HUNT_DEFAULT = 30     # 보물찾기 시간(분): 기본 / 가장 짧게 / 가장 길게
 HUNT_SHORTEST = 5
 HUNT_LONGEST = 180
-MORNING_START = (6, 0)    # 아침 미션이 보이는 때 (한국 시간, 평일만)
+MORNING_OFF_WEEKDAY = 5    # 쉬는 요일 (월=0 … 토=5, 일=6)
+MORNING_START = (6, 0)    # 아침 미션이 보이는 때 (한국 시간, 토요일은 쉼)
 MORNING_END = (7, 30)     # 이 시각이 지나면 카드가 사라진다
 MORNING_MIN = 5 * 60      # 시작한 뒤 이만큼(초)은 지나야 끝낼 수 있다
 MORNING_POINTS = 1
@@ -826,13 +827,13 @@ class Store:
 
     # -- 아침 기상 미션 -------------------------------------------------------
     def morning_window(self):
-        """지금이 아침 미션 시간인지. 한국 시간 기준, 월~금 06:00~07:30."""
+        """지금이 아침 미션 시간인지. 한국 시간 기준, 일~금(토요일 제외) 06:00~07:30."""
         now = self.clock().astimezone(KST)
         start = now.replace(hour=MORNING_START[0], minute=MORNING_START[1], second=0, microsecond=0)
         end = now.replace(hour=MORNING_END[0], minute=MORNING_END[1], second=0, microsecond=0)
         if self.morning_anytime:
             return {"open": True, "day": now.date(), "left": 3600}
-        is_open = now.weekday() < 5 and start <= now < end
+        is_open = now.weekday() != MORNING_OFF_WEEKDAY and start <= now < end
         return {"open": is_open, "day": now.date(), "left": max(0, int((end - now).total_seconds())) if is_open else 0}
 
     def morning_row(self, child, day):
@@ -867,7 +868,7 @@ class Store:
     def morning_start(self, child):
         win = self.morning_window()
         if not win["open"]:
-            raise RuleError("아침 미션은 평일 아침 6시부터 7시 30분까지예요.")
+            raise RuleError("아침 미션은 토요일만 빼고 아침 6시부터 7시 30분까지예요.")
         with self._tx():
             row = self.morning_row(child, win["day"])
             if row:

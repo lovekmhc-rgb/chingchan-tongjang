@@ -231,7 +231,7 @@ function morningParent(mo) {
   const parts = kids.map((k) => k.name + (mo.done && mo.done[k.id] ? " ✅" : (mo.started || []).includes(k.id) ? " ⏳" : " —"));
   return [
     el("p", {}, parts.join("   ")),
-    el("p", { class: "muted" }, mo.open ? "지금은 아침 미션 시간이에요 (평일 6:00~7:30)." : "오늘 아침 미션을 한 기록이에요."),
+    el("p", { class: "muted" }, mo.open ? "지금은 아침 미션 시간이에요 (토요일만 쉬어요, 6:00~7:30)." : "오늘 아침 미션을 한 기록이에요."),
   ];
 }
 
@@ -647,7 +647,7 @@ function renderChild() {
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
-  // 아침 미션: 평일 아침 6시~7시 30분에만 보인다. 몸을 움직이고(5분쯤) 퀴즈를 풀면 1점!
+  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 몸을 움직이고(5분쯤) 퀴즈를 풀면 1점!
   const mo = state.morning || {};
   section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title,
                                       a: morningForm.answers, w: morningForm.wrong }, () => morningChild(mo));
