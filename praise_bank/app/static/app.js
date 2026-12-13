@@ -661,7 +661,7 @@ function renderChild() {
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
-  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 퀴즈를 풀고 40걸음을 걸으면 1점!
+  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 퀴즈를 풀고 40걸음을 걸으면 2점!
   const mo = state.morning || {};
   section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title, st: mo.steps, so: mo.steps_ok,
                                       a: morningForm.answers, w: morningForm.wrong }, () => morningChild(mo));

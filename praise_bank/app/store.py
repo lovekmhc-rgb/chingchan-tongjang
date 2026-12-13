@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS game_runs(
   run        TEXT PRIMARY KEY,
   created_at TEXT NOT NULL
 );
--- 아침 기상 미션: 토요일만 빼고 매일 아침, 하루에 한 번. 퀴즈를 맞히고 시작한 뒤 50걸음(폰 걸음 수 센서)을 걸으면 1점이 들어간다. (걸음 수를 못 읽으면 엄마 아빠가 대신 확인)
+-- 아침 기상 미션: 토요일만 빼고 매일 아침, 하루에 한 번. 퀴즈를 맞히고 시작한 뒤 40걸음(폰 걸음 수 센서)을 걸으면 2점이 들어간다. (걸음 수를 못 읽으면 엄마 아빠가 대신 확인)
 CREATE TABLE IF NOT EXISTS morning(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   practice   INTEGER NOT NULL DEFAULT 0,
@@ -140,7 +140,7 @@ MORNING_START = (6, 0)    # 아침 미션이 보이는 때 (한국 시간, 토�
 MORNING_END = (7, 30)     # 이 시각이 지나면 카드가 사라진다
 MORNING_GRACE = 5 * 60     # 7시 30분 전에 시작했으면 이만큼(초) 더 끝낼 수 있다 (센서가 늦게 올라와서)
 MORNING_MIN = 5 * 60      # 시작한 뒤 이만큼(초)은 지나야 끝낼 수 있다
-MORNING_POINTS = 1
+MORNING_POINTS = 2
 KST = datetime.timezone(datetime.timedelta(hours=9))
 MAX_TICKETS = 5       # 아이 한 명이 가지고 있을 수 있는 이용권 수 (쓰기 전 것)
 BOX_KEEP = 24 * 3600  # 스티커를 찍은 뒤 상자를 열 수 있는 시간(초)

@@ -825,9 +825,9 @@ def test_morning(tmp):
     ok(refused(store.morning_ask, "kid1", good), "걸음 수가 읽히면 대신 확인을 부탁할 수 없다")
     steps["n"] = 1040
     ok(store.morning_finish("kid1", bad)["wrong"] == [0, 1, 2], "걸음을 채워도 퀴즈를 틀리면 점수가 없다")
-    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 1, "퀴즈를 맞히고 40걸음을 걸으면 1점이 들어간다")
-    ok(any(h["kind"] == "morning" and h["points"] == 1 for h in store.history("kid1")), "점수 일기에 아침 미션이 남는다")
-    ok(refused(store.morning_finish, "kid1", good) and refused(store.morning_start, "kid1") and store.balance("kid1") == 1,
+    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 2, "퀴즈를 맞히고 40걸음을 걸으면 2점이 들어간다")
+    ok(any(h["kind"] == "morning" and h["points"] == 2 for h in store.history("kid1")), "점수 일기에 아침 미션이 남는다")
+    ok(refused(store.morning_finish, "kid1", good) and refused(store.morning_start, "kid1") and store.balance("kid1") == 2,
        "같은 날 두 번은 받을 수 없다")
     ok(store.morning_info("kid1")["done"] and store.morning_status()["done"] == {"kid1": True}, "끝낸 것이 보인다")
     ok(store.morning_info("kid2")["started"] is False, "다른 아이는 따로 한다")
@@ -839,10 +839,10 @@ def test_morning(tmp):
     ok(store.morning_finish("kid2", good).get("nosensor") is True and store.balance("kid2") == 0, "센서를 못 읽으면 스스로 끝낼 수 없다")
     ok(refused(store.morning_ask, "kid2", bad), "퀴즈를 틀리면 확인을 부탁할 수 없다")
     asked = store.morning_ask("kid2", good)
-    ok(asked["points"] == 1 and len(store.pending("kid2")) == 1 and store.balance("kid2") == 0, "엄마 아빠에게 확인 요청이 가고 점수는 아직 없다")
+    ok(asked["points"] == 2 and len(store.pending("kid2")) == 1 and store.balance("kid2") == 0, "엄마 아빠에게 확인 요청이 가고 점수는 아직 없다")
     ok(refused(store.morning_ask, "kid2", good) and refused(store.morning_finish, "kid2", good), "같은 날 또 부탁하거나 끝낼 수 없다")
     store.decide(asked["id"], True, "dad")
-    ok(store.balance("kid2") == 1, "엄마 아빠가 '해도 좋아요'를 누르면 1점이 들어간다")
+    ok(store.balance("kid2") == 2, "엄마 아빠가 '해도 좋아요'를 누르면 1점이 들어간다")
     store.steps_reader = lambda child: steps["n"]
     at(14, 7, 29, 59)
     ok(store.morning_info("kid1")["open"], "7시 29분 59초까지는 보인다")
