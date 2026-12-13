@@ -25,7 +25,7 @@ const form = {             // 입력하던 값은 화면이 다시 그려져도 
   hunt: { minutes: 30 },   // 보물찾기 시간(분)
 };
 let morningUntil = 0;      // 아침 미션을 끝낼 수 있게 되는 때 (ms)
-const morningForm = { answers: [], wrong: [], busy: false };   // 퀴즈에서 고른 답 (화면이 다시 그려져도 남도록)
+const morningForm = { answers: [], wrong: [], busy: false, auto: false };   // 퀴즈에서 고른 답 (화면이 다시 그려져도 남도록)
 let huntUntil = 0;         // 보물찾기가 끝나는 때 (남은 시간을 1초마다 다시 계산하려고)
 let lastMiss = null;       // 마지막으로 보여 준 "이미 찾은 보물" 번호 (처음 켤 때는 옛 것을 건너뜀)
 let huntExpired = false;   // 시간이 다 된 뒤 화면을 한 번만 새로 받으려고
@@ -167,7 +167,7 @@ function morningChild(mo) {
     return [
       el("p", {}, "일찍 일어났구나! 👏 퀴즈를 풀고, 휴대폰을 가지고 " + (mo.steps_needed || 40) + "걸음을 걸으면 " + (mo.points || 1) + "점을 받아요."),
       el("p", { class: "muted" }, "오늘 미션: " + move.emoji + " " + move.title),
-      el("button", { type: "button", class: "primary", onclick: () => { morningForm.answers = []; morningForm.wrong = []; act("api/morning/start", {}, "좋아요! 몸을 깨워 봐요 💪"); } }, "미션 시작!"),
+      el("button", { type: "button", class: "primary", onclick: () => { morningForm.answers = []; morningForm.wrong = []; morningForm.auto = false; act("api/morning/start", {}, "좋아요! 몸을 깨워 봐요 💪"); } }, "미션 시작!"),
     ];
   }
   const quiz = mo.mission.quiz;
@@ -183,9 +183,14 @@ function morningChild(mo) {
     const all = quiz.every((_, i) => morningForm.answers[i] != null);
     status.textContent = left > 0
       ? "몸을 움직이는 중! " + clock(left) + " 뒤에 끝낼 수 있어요"
-      : (all ? (mo.steps_ok === false || steps >= need ? "다 골랐어요. 아래 단추를 눌러요" : "퀴즈를 다 골랐어요! 이제 " + (need - steps) + "걸음 더 걸어요")
+      : (all ? (mo.steps_ok === false ? "다 골랐어요. 아래 단추를 눌러요" : steps >= need ? "걸음 수가 다 찼어요! 바로 확인할게요" : "퀴즈를 다 골랐어요! 이제 " + (need - steps) + "걸음 더 걸어요. (걸음 숫자는 1분쯤마다 올라와요)")
              : "퀴즈를 풀어요");
     done.disabled = left > 0 || !all || morningForm.busy;
+    // 걸음 수가 채워지면 단추를 누르지 않아도 한 번 자동으로 확인한다. (안 되면 아이가 직접 누른다)
+    if (all && left <= 0 && mo.steps_ok !== false && steps >= need && !morningForm.busy && !morningForm.auto) {
+      morningForm.auto = true;
+      done.click();
+    }
   };
   tickers.morning = refreshButton;
   done.onclick = async () => {
@@ -222,6 +227,7 @@ function morningChild(mo) {
       type: "button", class: "small" + (morningForm.answers[i] === j ? " primary" : ""),
       onclick: (e) => {
         morningForm.answers[i] = j;
+        morningForm.auto = false;
         morningForm.wrong = morningForm.wrong.filter((w) => w !== i);
         e.currentTarget.parentNode.querySelectorAll("button").forEach((b) => b.classList.remove("primary"));
         e.currentTarget.classList.add("primary");
