@@ -249,9 +249,17 @@ function morningChild(mo) {
 function morningParent(mo) {
   const kids = state.children;
   const parts = kids.map((k) => k.name + (mo.done && mo.done[k.id] ? " ✅" : (mo.started || []).includes(k.id) ? " ⏳" : " —"));
+  const forced = mo.forced_left || 0;
   return [
     el("p", {}, parts.join("   ")),
-    el("p", { class: "muted" }, mo.open ? "지금은 아침 미션 시간이에요 (토요일만 쉬어요, 6:00~7:30)." : "오늘 아침 미션을 한 기록이에요."),
+    el("p", { class: "muted" }, forced
+      ? "엄마 아빠가 열어 두었어요. 앞으로 약 " + Math.ceil(forced / 60) + "분 동안 아이들이 할 수 있어요."
+      : (mo.open ? "지금은 아침 미션 시간이에요 (토요일만 쉬어요, 6:00~7:30)."
+                 : "지금은 닫혀 있어요. 아이들이 늦었다면 잠깐 열어 줄 수 있어요.")),
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "small primary", onclick: () => act("api/morning/open", { minutes: 30 }, "아침 미션을 30분 동안 열었어요") },
+        forced ? "30분 더 열기" : "30분 열어 주기"),
+      forced ? el("button", { type: "button", class: "small", onclick: () => act("api/morning/close", {}, "아침 미션을 닫았어요") }, "닫기") : null),
   ];
 }
 
@@ -542,8 +550,7 @@ function renderParent() {
     });
 
   const pm = state.morning || {};
-  section("morning", "☀️ 아침 미션", pm, () => morningParent(pm));
-  if (sections.morning) sections.morning.node.hidden = !(pm.open || Object.values(pm.done || {}).some(Boolean) || (pm.started || []).length);
+  section("morning", "☀️ 아침 미션", { o: pm.open, d: pm.done, s: pm.started, f: Math.ceil((pm.forced_left || 0) / 60) }, () => morningParent(pm));
 
   const hp = state.hunt;
   section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices, r: hp.review, t: hp.tally, c: hp.complete }, huntParent);

@@ -823,6 +823,17 @@ def api_morning_start(me, data):
     STORE.morning_start(me["id"])
 
 
+def api_morning_open(me, data):
+    """엄마 아빠: 아침 미션을 잠깐 열어 준다. (아이들이 조금 늦었을 때)"""
+    result = STORE.open_morning(data.get("minutes", 30))
+    log(f"[아침 미션] {me['name']}님이 {result['minutes']}분 동안 열었어요.")
+
+
+def api_morning_close(me, data):
+    STORE.close_morning()
+    log(f"[아침 미션] {me['name']}님이 열어 둔 것을 닫았어요.")
+
+
 def api_morning_finish(me, data):
     result = STORE.morning_finish(me["id"], data.get("answers"))
     if result["ok"]:
@@ -880,6 +891,8 @@ ROUTES = {
     "/api/hunt/settle": ("parent", api_hunt_settle),
     "/api/hunt/forget": ("parent", api_hunt_forget),
     "/api/ticket/decide": ("parent", api_ticket_decide),
+    "/api/morning/open": ("parent", api_morning_open),
+    "/api/morning/close": ("parent", api_morning_close),
     "/api/morning/start": ("child", api_morning_start),
     "/api/morning/finish": ("child", api_morning_finish),
     "/api/morning/ask": ("child", api_morning_ask),

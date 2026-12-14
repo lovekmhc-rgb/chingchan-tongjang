@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS tickets(
   ledger_id  INTEGER
 );
 CREATE INDEX IF NOT EXISTS tickets_child ON tickets(practice, child, state, id);
+CREATE TABLE IF NOT EXISTS morning_open(
+  practice INTEGER PRIMARY KEY,
+  until    TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS devices(
   device TEXT PRIMARY KEY,
   child  TEXT NOT NULL
@@ -840,15 +844,47 @@ class Store:
         end = now.replace(hour=MORNING_END[0], minute=MORNING_END[1], second=0, microsecond=0)
         if self.morning_anytime:
             return {"open": True, "grace": False, "day": now.date(), "left": 3600}
-        extra = self.morning_extra
-        if extra and now.date() == extra.date() and now < extra:
+        extra = self._extra_until(now)
+        if extra and now < extra:
             return {"open": True, "grace": False, "day": now.date(), "left": max(0, int((extra - now).total_seconds()))}
-        if extra and now.date() == extra.date():
+        if extra:
             end = max(end, extra)
         on_day = now.weekday() != MORNING_OFF_WEEKDAY or (extra is not None and now.date() == extra.date())
         is_open = on_day and start <= now < end
         grace = on_day and not is_open and end <= now < end + datetime.timedelta(seconds=MORNING_GRACE)
         return {"open": is_open, "grace": grace, "day": now.date(), "left": max(0, int((end - now).total_seconds())) if is_open else 0}
+
+    def _extra_until(self, now):
+        """오늘만 따로 열어 둔 시각(한국 시간). 설정으로 정한 것과 엄마 아빠가 화면에서 연 것 중 늦은 쪽. 없으면 None"""
+        found = []
+        if self.morning_extra and now.date() == self.morning_extra.date():
+            found.append(self.morning_extra)
+        rows = self._rows("SELECT until FROM morning_open WHERE practice=?", (self.practice,))
+        if rows:
+            until = _parse(rows[0]["until"]).astimezone(KST)
+            if until.date() == now.date():
+                found.append(until)
+        return max(found) if found else None
+
+    def open_morning(self, minutes=30):
+        """엄마 아빠가 아침 미션을 잠깐 열어 준다. 요일·시간과 상관없이 지금부터 이만큼(분) 열려 있다."""
+        try:
+            minutes = int(minutes)
+        except (TypeError, ValueError):
+            raise RuleError("몇 분 열지 숫자로 알려 주세요.")
+        if not 5 <= minutes <= 120:
+            raise RuleError("5분에서 120분 사이로 열 수 있어요.")
+        until = self.clock() + datetime.timedelta(minutes=minutes)
+        with self._tx():
+            self.db.execute("INSERT INTO morning_open(practice, until) VALUES (?,?) "
+                            "ON CONFLICT(practice) DO UPDATE SET until=excluded.until",
+                            (self.practice, until.astimezone(datetime.timezone.utc).isoformat(timespec="seconds")))
+        return {"minutes": minutes}
+
+    def close_morning(self):
+        """엄마 아빠가 열어 둔 것을 바로 닫는다. (시작해 둔 아이는 몇 분 더 끝낼 수 있다)"""
+        with self._tx():
+            self.db.execute("DELETE FROM morning_open WHERE practice=?", (self.practice,))
 
     def _morning_active(self, win, child, starting=False):
         """아침 미션을 할 수 있는지. 시간이 지났어도 그 전에 시작해 아직 못 끝낸 아이는 몇 분 더 끝낼 수 있다."""
@@ -919,7 +955,10 @@ class Store:
         today = str(self.clock().astimezone(KST).date())
         rows = self._rows("SELECT child, done_at FROM morning WHERE practice=? AND day=?", (self.practice, today))
         done = {r["child"]: bool(r["done_at"]) for r in rows}
-        return {"open": win["open"], "day": today, "done": done, "started": [r["child"] for r in rows]}
+        extra = self._extra_until(self.clock().astimezone(KST))
+        forced = int((extra - self.clock().astimezone(KST)).total_seconds()) if extra and self.clock().astimezone(KST) < extra else 0
+        return {"open": win["open"], "day": today, "done": done, "started": [r["child"] for r in rows],
+                "forced_left": max(0, forced)}
 
     def morning_start(self, child):
         win = self.morning_window()
