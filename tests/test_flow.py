@@ -708,6 +708,12 @@ def test_game_report(tmp):
            and bal(dad.state(), "kid1")["balance"] == 1, "아빠가 승인하면 1점이 들어간다")
         _, out = dad.call("/api/dev/outbox")
         ok("탈출 게임 완주" in json.dumps(out, ensure_ascii=False), "아빠 폰 알림이 나간다")
+        coin = {"event": "coin1000", "child": "kid1", "game": "탈출 게임", "run": "c1"}
+        code, data = post(base, coin, "s3cret")
+        cp = [p for p in dad.state()["pending"] if p["child"] == "kid1"]
+        ok(code == 200 and len(cp) == 1 and cp[0]["points"] == 1 and "코인 1,000개" in cp[0]["reason"],
+           "코인 1,000개 신호도 1점 승인 요청이 된다")
+        ok(post(base, coin, "s3cret")[1].get("duplicate") is True, "코인 신호도 같은 run 은 한 번만 받는다")
     finally:
         proc.kill()
     proc, base = start({"members": MEMBERS, "practice_mode": True},tmp)
