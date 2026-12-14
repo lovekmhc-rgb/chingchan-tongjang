@@ -103,11 +103,45 @@ function signed(points) {
 }
 
 // 내용이 바뀐 조각만 다시 그린다. (5초마다 새로 받아도 입력 중인 칸이 지워지지 않게)
+// 엄마 아빠 화면은 칸들을 묶음(그룹)으로 나누어, 필요한 묶음만 펼쳐 본다.
+// 어느 묶음을 펼쳤는지는 이 폰에 기억해 둔다 (기억이 안 되는 곳이면 처음 모양으로 돌아간다).
+let groups = {};           // 묶음: { key → { node, body, badge } }
+let curGroup = null;       // 지금 그리는 칸이 들어갈 묶음 (없으면 화면 바로 아래)
+const GROUP_STORE = "praise-bank-groups";
+function groupMemory() {
+  try { return JSON.parse(localStorage.getItem(GROUP_STORE) || "{}") || {}; } catch (e) { return {}; }
+}
+function rememberGroup(key, open) {
+  try { localStorage.setItem(GROUP_STORE, JSON.stringify({ ...groupMemory(), [key]: open })); } catch (e) { /* 기억 못 해도 괜찮다 */ }
+}
+function group(key, title, defaultOpen) {
+  let g = groups[key];
+  if (!g) {
+    const saved = groupMemory()[key];
+    const badge = el("span", { class: "badge", hidden: true });
+    const body = el("div", { class: "gbody" });
+    const node = el("details", { class: "group", id: "grp-" + key, open: saved === undefined ? !!defaultOpen : !!saved },
+      el("summary", { onclick: () => setTimeout(() => rememberGroup(key, node.open), 0) },
+        el("span", { class: "gtitle" }, title), badge),
+      body);
+    g = groups[key] = { node, body, badge };
+    app.append(node);
+  }
+  return g;
+}
+// 묶음 이름 옆의 작은 알림 (예: 확인할 것 3). 비우면 감춘다.
+function groupBadge(key, text, hot) {
+  const b = groups[key].badge;
+  b.textContent = text || "";
+  b.hidden = !text;
+  b.classList.toggle("hot", !!hot);
+}
+
 function section(key, title, signature, build) {
   let sec = sections[key];
   if (!sec) {
     sec = sections[key] = { node: el("section", { id: "sec-" + key }), sig: null };
-    app.append(sec.node);
+    (curGroup ? groups[curGroup].body : app).append(sec.node);
   }
   const sig = JSON.stringify(signature);
   if (sec.sig === sig) return;
@@ -465,6 +499,11 @@ function renderParent() {
   const kids = state.children;
   if (!kids.some((k) => k.id === form.give.child)) form.give.child = kids.length === 1 ? kids[0].id : null;
 
+  const waiting = (state.pending || []).length;
+  const askedCount = (state.tickets || []).filter((t) => t.state === "asked").length;
+  const todo = waiting + askedCount;
+  const mo0 = state.morning || {}, hu0 = state.hunt || {};
+  curGroup = null;
   section("balances", "아이들 점수", kids, () =>
     [el("div", { class: "balances" }, kids.map((k) => {
       const open = () => { viewAs = k.id; historyPage = 0; refresh(); window.scrollTo(0, 0); };
@@ -479,6 +518,16 @@ function renderParent() {
     })),
     el("p", { class: "muted hint" }, "카드를 누르면 아이 화면을 볼 수 있어요.")]);
 
+  // 묶음은 정해진 순서로 한 번 만든다. 각 칸은 아래에서 자기 묶음을 골라 들어간다.
+  group("todo", "📬 확인할 것", true);
+  group("give", "⭐ 점수 주기", true);
+  group("events", "🎯 미션·이벤트", false);
+  group("history", "📒 점수 일기", false);
+  group("manage", "⚙️ 관리", false);
+  groupBadge("todo", todo ? todo + "개" : "", true);
+  groupBadge("events", [mo0.open ? "아침 미션 열림" : "", hu0.active ? "보물찾기 중" : ""].filter(Boolean).join(" · "), false);
+
+  curGroup = "give";
   section("give", "점수 주기",
     { kids: kids.map((k) => [k.id, k.name]), reasons: state.reasons, minus: state.allow_minus }, () => {
       const g = form.give;
@@ -552,12 +601,14 @@ function renderParent() {
       ];
     });
 
+  curGroup = "events";
   const pm = state.morning || {};
   section("morning", "☀️ 아침 미션", { o: pm.open, d: pm.done, s: pm.started, f: Math.ceil((pm.forced_left || 0) / 60) }, () => morningParent(pm));
 
   const hp = state.hunt;
   section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices, r: hp.review, t: hp.tally, c: hp.complete }, huntParent);
 
+  curGroup = "todo";
   const asked = (state.tickets || []).filter((t) => t.state === "asked");
   const owned = (state.tickets || []).filter((t) => t.state === "owned");
   section("tickets", "이용권 확인", { a: asked, o: owned }, () => [
@@ -591,8 +642,10 @@ function renderParent() {
     }));
   });
 
+  curGroup = "history";
   section("history", "점수 일기", { rows: state.history, page: historyPage }, () => historyList(true));
 
+  curGroup = "manage";
   // 고치던 항목이 그사이 지워졌으면 고치기를 그만둔다.
   if (form.editReason && !state.reasons.some((r) => r.id === form.editReason.id)) form.editReason = null;
 
@@ -724,6 +777,7 @@ function renderParent() {
 
 // ---------------------------------------------------------------- 아이 화면
 function renderChild() {
+  curGroup = null;
   const me = state.children[0];
   const available = Math.max(0, me.balance - me.reserved);
 
@@ -894,7 +948,7 @@ function renderChild() {
 // ---------------------------------------------------------------- 공통
 function render() {
   const key = state.me.id + "/" + state.me.role + (state.view_only ? "/view" : "");
-  if (key !== viewKey) { viewKey = key; sections = {}; app.replaceChildren(); }
+  if (key !== viewKey) { viewKey = key; sections = {}; groups = {}; app.replaceChildren(); }
 
   document.getElementById("version").textContent = "칭찬통장 " + (state.version || "");
   if (state.cooldown) {
@@ -939,7 +993,7 @@ function render() {
 }
 
 function showUnregistered(info) {
-  viewKey = ""; sections = {}; who.replaceChildren(); who.dataset.sig = ""; banner.hidden = true;
+  viewKey = ""; sections = {}; groups = {}; who.replaceChildren(); who.dataset.sig = ""; banner.hidden = true;
   if (info.dev) {
     app.replaceChildren(el("section", {},
       el("h2", {}, "누구로 들어갈까요? (PC 개발 모드)"),
