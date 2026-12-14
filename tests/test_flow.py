@@ -714,6 +714,10 @@ def test_game_report(tmp):
         ok(code == 200 and len(cp) == 1 and cp[0]["points"] == 1 and "코인 1,000개" in cp[0]["reason"],
            "코인 1,000개 신호도 1점 승인 요청이 된다")
         ok(post(base, coin, "s3cret")[1].get("duplicate") is True, "코인 신호도 같은 run 은 한 번만 받는다")
+        rec = {"event": "record", "child": "kid2", "game": "탈출 게임", "run": "rec1"}
+        code, data = post(base, rec, "s3cret")
+        rp = [p for p in dad.state()["pending"] if p["child"] == "kid2" and "신기록" in p["reason"]]
+        ok(code == 200 and len(rp) == 1 and rp[0]["points"] == 1, "신기록 신호도 1점 승인 요청이 된다")
     finally:
         proc.kill()
     proc, base = start({"members": MEMBERS, "practice_mode": True},tmp)

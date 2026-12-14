@@ -144,7 +144,7 @@ TREASURE_BY_TAG = {t["tag"]: t for t in TREASURES}
 POINT_VALUE = int(OPTIONS.get("point_value") or 100)
 GAME_TOKEN = str(OPTIONS.get("game_token") or "").strip()     # 게임 완주 신고 비밀 값 (비우면 입구가 닫힌다)
 GAME_POINTS = 1                                                # 게임 신호 한 번에 달라고 하는 점수
-GAME_EVENTS = ("clear", "coin1000")                            # 받는 게임 신호: 완주, 코인 1,000개
+GAME_EVENTS = ("clear", "coin1000", "record")                  # 받는 게임 신호: 완주, 코인 1,000개, 완주 신기록
 ALLOW_MINUS = bool(OPTIONS.get("allow_minus"))
 # 설정 morning_extra: "2026-12-13 08:00" 처럼 적으면 그 날만 그 시각(한국 시간)까지 아침 미션을 연다. 다른 날에는 아무 일도 없다.
 _extra = None
@@ -609,8 +609,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "없는 주소예요."})
 
     def _game_report(self, data):
-        """게임이 알려 오는 입구. {"event":"clear"|"coin1000","child":id,"game":이름,"run":고유값}
-        clear = 완주, coin1000 = 게임 코인 1,000개 모음. 둘 다 1점 승인 요청이 된다."""
+        """게임이 알려 오는 입구. {"event":"clear"|"coin1000"|"record","child":id,"game":이름,"run":고유값}
+        clear = 완주, coin1000 = 게임 코인 1,000개 모음, record = 완주 신기록. 모두 1점 승인 요청이 된다."""
         given = self.headers.get("X-Game-Token", "")
         if not GAME_TOKEN or not hmac.compare_digest(given.encode(), GAME_TOKEN.encode()):
             log("[게임] 비밀 값이 맞지 않아 거절했어요.")

@@ -477,7 +477,7 @@ class Store:
             return {"id": cur.lastrowid, "child": child, "kind": kind, "points": points, "reason": reason}
 
     def report_game(self, child, game, run, points=1, event="clear"):
-        """게임 신호(완주, 코인 1,000개)를 아빠 승인 대기 요청으로 만든다. 같은 run 이면 None (이미 받음)."""
+        """게임 신호(완주, 코인 1,000개, 신기록)를 아빠 승인 대기 요청으로 만든다. 같은 run 이면 None (이미 받음)."""
         game = _text(game, "게임 이름")
         run = str(run or "").strip()
         if not run or len(run) > 80:
@@ -487,7 +487,10 @@ class Store:
                 return None
             if len(self.pending(child)) >= MAX_PENDING:
                 raise RuleError("보낸 게 너무 많아요. 엄마 아빠 답을 먼저 기다려요.")
-            reason = f"🪙 {game} 코인 1,000개 모음" if event == "coin1000" else f"🎮 {game} 완주"
+            reason = {
+                "coin1000": f"🪙 {game} 코인 1,000개 모음",
+                "record": f"⏱️ {game} 신기록",
+            }.get(event, f"🎮 {game} 완주")
             self.db.execute("INSERT INTO game_runs(run, created_at) VALUES (?,?)", (run, _now()))
             cur = self.db.execute(
                 "INSERT INTO requests(practice, child, kind, points, reason, created_at, source) "
