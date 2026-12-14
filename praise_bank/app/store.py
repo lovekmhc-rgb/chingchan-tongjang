@@ -476,8 +476,24 @@ class Store:
             )
             return {"id": cur.lastrowid, "child": child, "kind": kind, "points": points, "reason": reason}
 
-    def report_game(self, child, game, run, points=1, event="clear"):
-        """게임 신호(완주, 코인 1,000개, 신기록)를 아빠 승인 대기 요청으로 만든다. 같은 run 이면 None (이미 받음)."""
+    def game_points_today(self, child):
+        """오늘(한국 날짜) 게임으로 받았거나 기다리는 점수 합. 엄마 아빠가 거절했거나 지운 것은 세지 않는다."""
+        today = self.clock().astimezone(KST).date()
+        total = 0
+        for row in self.db.execute(
+            "SELECT points, created_at FROM requests WHERE practice=? AND child=? AND source='game' "
+            "AND status IN ('pending','approved')", (self.practice, child)):
+            try:
+                day = datetime.datetime.fromisoformat(row[1]).astimezone(KST).date()
+            except ValueError:
+                continue
+            if day == today:
+                total += row[0]
+        return total
+
+    def report_game(self, child, game, run, points=1, event="clear", daily_limit=None):
+        """게임 신호(완주, 코인 1,000개, 신기록)를 아빠 승인 대기 요청으로 만든다. 같은 run 이면 None (이미 받음).
+        daily_limit 이 있으면 하루(한국 날짜)에 게임으로 받는 점수를 그만큼까지만 만든다. 넘으면 {"capped": True}."""
         game = _text(game, "게임 이름")
         run = str(run or "").strip()
         if not run or len(run) > 80:
@@ -485,6 +501,8 @@ class Store:
         with self._tx():
             if self.db.execute("SELECT 1 FROM game_runs WHERE run=?", (run,)).fetchone():
                 return None
+            if daily_limit is not None and self.game_points_today(child) + points > daily_limit:
+                return {"capped": True, "child": child, "points": 0, "limit": daily_limit}
             if len(self.pending(child)) >= MAX_PENDING:
                 raise RuleError("보낸 게 너무 많아요. 엄마 아빠 답을 먼저 기다려요.")
             reason = {

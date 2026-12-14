@@ -145,6 +145,7 @@ POINT_VALUE = int(OPTIONS.get("point_value") or 100)
 GAME_TOKEN = str(OPTIONS.get("game_token") or "").strip()     # 게임 완주 신고 비밀 값 (비우면 입구가 닫힌다)
 GAME_POINTS = 1                                                # 게임 신호 한 번에 달라고 하는 점수
 GAME_EVENTS = ("clear", "coin1000", "record")                  # 받는 게임 신호: 완주, 코인 1,000개, 완주 신기록
+GAME_DAILY_LIMIT = int(OPTIONS.get("game_daily_limit") or 5)  # 게임으로 하루에 받을 수 있는 점수 (한국 날짜, 승인 대기 포함, 거절은 제외)
 ALLOW_MINUS = bool(OPTIONS.get("allow_minus"))
 # 설정 morning_extra: "2026-12-13 08:00" 처럼 적으면 그 날만 그 시각(한국 시간)까지 아침 미션을 연다. 다른 날에는 아무 일도 없다.
 _extra = None
@@ -621,10 +622,13 @@ class Handler(BaseHTTPRequestHandler):
         kid = BY_ID.get(data.get("child"))
         if kid is None or kid["role"] != "child":
             raise RuleError("누구의 점수인지 알 수 없어요.")
-        req = STORE.report_game(kid["id"], data.get("game"), data.get("run"), GAME_POINTS, event)
+        req = STORE.report_game(kid["id"], data.get("game"), data.get("run"), GAME_POINTS, event, GAME_DAILY_LIMIT)
         if req is None:
             log(f"[게임] 이미 받은 신고예요 ({kid['name']})")
             return self._json(200, {"ok": True, "duplicate": True})
+        if req.get("capped"):
+            log(f"[게임] {kid['name']}: 오늘 게임 점수 {GAME_DAILY_LIMIT}점을 다 채워서 요청을 만들지 않았어요 ({event})")
+            return self._json(200, {"ok": True, "capped": True, "limit": GAME_DAILY_LIMIT})
         log(f"[게임] {kid['name']}: {req['reason']} {req['points']}점 요청이 생겼어요")
         announce("request", kid, kid, req["points"], req["reason"])
         self._json(200, {"ok": True, "request": req["id"]})

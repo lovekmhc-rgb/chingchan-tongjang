@@ -720,6 +720,22 @@ def test_game_report(tmp):
         ok(code == 200 and len(rp) == 1 and rp[0]["points"] == 1, "신기록 신호도 1점 승인 요청이 된다")
     finally:
         proc.kill()
+    capdir = tempfile.mkdtemp()  # 새 저장 파일에서 한도를 센다
+    proc, base = start({**opts, "game_daily_limit": 3}, capdir)
+    try:
+        dad = Client(base, "dad")
+        sent = [post(base, {"event": "clear", "child": "kid1", "game": "g", "run": f"cap{i}"}, "s3cret")[1] for i in range(4)]
+        ok(all(not x.get("capped") for x in sent[:3]) and sent[3].get("capped") is True,
+           "하루 게임 점수가 한도(3점)에 닿으면 더 만들지 않는다")
+        ok(len([p for p in dad.state()["pending"] if p["child"] == "kid1"]) == 3, "한도를 넘은 신호는 승인 대기에 안 생긴다")
+        ok(not post(base, {"event": "clear", "child": "kid2", "game": "g", "run": "cap-k2"}, "s3cret")[1].get("capped"),
+           "한도는 아이마다 따로 센다")
+        first = [p for p in dad.state()["pending"] if p["child"] == "kid1"][0]
+        dad.call("/api/decide", {"id": first["id"], "approve": False})
+        ok(not post(base, {"event": "coin1000", "child": "kid1", "game": "g", "run": "cap9"}, "s3cret")[1].get("capped"),
+           "엄마 아빠가 거절한 것은 한도에서 빠진다")
+    finally:
+        proc.kill()
     proc, base = start({"members": MEMBERS, "practice_mode": True},tmp)
     try:
         ok(post(base, {"event": "clear", "child": "kid1", "game": "g", "run": "z"}, "anything")[0] == 403,
