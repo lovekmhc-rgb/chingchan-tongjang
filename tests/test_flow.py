@@ -775,6 +775,47 @@ def test_shop(tmp):
         proc.kill()
 
 
+def test_shop_manage(tmp):
+    print("[9b] 이용권 가게 고치기 — 더하기·고치기·순서·지우기 (부모만)")
+    proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp)
+    try:
+        dad, kid1 = Client(base, "dad"), Client(base, "kid1")
+        ok(dad.state()["shop"][0]["name"] == "게임 30분권", "처음에는 기본 이용권 하나가 있다")
+        ok(kid1.call("/api/shop/add", {"name": "x", "price": 1})[0] == 403, "아이는 이용권을 더할 수 없다")
+        ok(kid1.call("/api/shop/update", {"key": "game30", "name": "x", "price": 1})[0] == 403, "아이는 이용권을 고칠 수 없다")
+        ok(dad.call("/api/shop/add", {"name": "영화 보기", "price": 8, "emoji": "🎬"})[0] == 200, "부모가 이용권을 더한다")
+        shop = kid1.state()["shop"]
+        ok([i["name"] for i in shop] == ["게임 30분권", "영화 보기"] and shop[1]["price"] == 8, "아이 화면에도 순서대로 보인다")
+        ok(dad.call("/api/shop/add", {"name": "", "price": 3})[0] == 400, "이름이 없으면 더할 수 없다")
+        ok(dad.call("/api/shop/add", {"name": "너무 비쌈", "price": 0})[0] == 400, "0점은 안 된다")
+        ok(dad.call("/api/shop/add", {"name": "너무 비쌈", "price": 101})[0] == 400, "100점이 넘으면 안 된다")
+        # 이미 산 이용권은 고쳐도 그대로
+        dad.call("/api/give", {"child": "kid1", "points": 20, "reason": "칭찬"})
+        ok(kid1.call("/api/shop/buy", {"item": "game30"})[0] == 200, "이용권을 산다")
+        ok(dad.call("/api/shop/update", {"key": "game30", "name": "게임 1시간권", "price": 9, "emoji": "🕹️"})[0] == 200,
+           "이름·그림·점수를 고친다")
+        st = kid1.state()
+        ok(st["shop"][0]["name"] == "게임 1시간권" and st["shop"][0]["price"] == 9, "가게에는 고친 값이 보인다")
+        ok(st["tickets"][0]["name"] == "게임 30분권", "이미 산 이용권은 그대로다")
+        before = bal(st, "kid1")["balance"]
+        ok(kid1.call("/api/shop/buy", {"item": "game30"})[0] == 200 and bal(kid1.state(), "kid1")["balance"] == before - 9,
+           "새 값(9점)으로 산다")
+        ok(dad.call("/api/shop/update", {"key": "nope", "name": "x", "price": 1})[0] == 400, "없는 이용권은 고칠 수 없다")
+        # 순서와 지우기
+        ok(dad.call("/api/shop/move", {"key": "game30", "direction": "down"})[0] == 200, "순서를 바꾼다")
+        ok([i["name"] for i in dad.state()["shop"]] == ["영화 보기", "게임 1시간권"], "순서가 바뀐다")
+        ok(dad.call("/api/shop/move", {"key": "game30", "direction": "sideways"})[0] == 400, "위나 아래만 된다")
+        ok(dad.call("/api/shop/delete", {"key": "game30"})[0] == 200, "이용권을 지운다")
+        st = kid1.state()
+        ok([i["name"] for i in st["shop"]] == ["영화 보기"], "지운 이용권은 가게에서 사라진다")
+        ok(kid1.call("/api/shop/buy", {"item": "game30"})[0] == 400, "지운 이용권은 살 수 없다")
+        ok(len(st["tickets"]) == 2, "이미 산 이용권은 남아 있고 쓸 수 있다")
+        ok(kid1.call("/api/ticket/use", {"id": st["tickets"][0]["id"]})[0] == 200, "지운 이용권도 가진 것은 쓸 수 있다")
+        ok(dad.call("/api/shop/delete", {"key": "game30"})[0] == 400, "이미 지운 것은 다시 못 지운다")
+    finally:
+        proc.kill()
+
+
 def test_morning(tmp):
     print("[10] 아침 기상 미션 — 토요일만 쉼, 6:00~7:30, 5분, 하루 한 번, 1점")
     import datetime as dt
@@ -1003,6 +1044,8 @@ if __name__ == "__main__":
         test_game_report(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_shop(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_shop_manage(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_morning(tmp)
     with tempfile.TemporaryDirectory() as tmp:

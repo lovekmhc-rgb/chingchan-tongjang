@@ -50,6 +50,17 @@ CREATE TABLE IF NOT EXISTS reasons(
   sort   INTEGER NOT NULL DEFAULT 0     -- 화면에 보이는 순서 (작을수록 위)
 );
 
+-- 칭찬 가게 물건: 부모가 화면에서 이름·그림·점수를 고친다. key 는 바뀌지 않는 이름표.
+CREATE TABLE IF NOT EXISTS shop_items(
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  key    TEXT    NOT NULL DEFAULT '',
+  name   TEXT    NOT NULL,
+  emoji  TEXT    NOT NULL DEFAULT '',
+  price  INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  sort   INTEGER NOT NULL DEFAULT 0
+);
+
 -- 보물찾기: 아빠가 "시작"을 누르면 한 판(hunt)이 열리고, 그동안 스티커를 찍으면 상자(find)가 하나 생긴다.
 CREATE TABLE IF NOT EXISTS hunts(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -126,6 +137,11 @@ SEED_REASONS = [
     ("아침에 잘 일어남", 1, ""),
     ("숙제", 1, ""),
     ("엄마 아빠 돕기", 1, ""),
+]
+
+# 처음 한 번만 들어가는 가게 물건. 진짜 물건과 값은 화면에서 고친다.
+SEED_SHOP = [
+    ("game30", "게임 30분권", "🎮", 5),
 ]
 
 MAX_POINTS = 100      # 한 번에 주거나 요청할 수 있는 최대 점수
@@ -233,6 +249,11 @@ class Store:
                     "INSERT INTO reasons(label, points, emoji) VALUES (?,?,?)", SEED_REASONS
                 )
             self.db.execute("UPDATE reasons SET sort = id WHERE sort = 0")
+            if self.db.execute("SELECT COUNT(*) FROM shop_items").fetchone()[0] == 0:
+                for n, (key, name, emoji, price) in enumerate(SEED_SHOP, 1):
+                    self.db.execute(
+                        "INSERT INTO shop_items(key, name, emoji, price, sort) VALUES (?,?,?,?,?)",
+                        (key, name, emoji, price, n))
 
     # -- 내부 도구 ---------------------------------------------------------
     def _tx(self):
@@ -536,6 +557,65 @@ class Store:
     def delete_reason(self, reason_id):
         with self._tx():
             self.db.execute("UPDATE reasons SET active=0 WHERE id=?", (_int(reason_id, "번호"),))
+
+    # -- 칭찬 가게 물건 (부모) -------------------------------------------------
+    def shop(self):
+        """가게에 있는 물건 목록 (화면 순서대로)."""
+        return self._rows("SELECT key, name, emoji, price FROM shop_items WHERE active=1 ORDER BY sort, id")
+
+    def shop_item(self, key):
+        """이름표(key)로 가게 물건 하나를 찾는다. 없으면 None."""
+        if not isinstance(key, str):
+            return None
+        rows = self._rows("SELECT key, name, emoji, price FROM shop_items WHERE active=1 AND key=?", (key,))
+        return rows[0] if rows else None
+
+    def _shop_fields(self, name, price, emoji):
+        name = _text(name, "이용권 이름")
+        price = _int(price, "점수")
+        emoji = _text(emoji, "그림", required=False)[:8]
+        if not 1 <= price <= MAX_POINTS:
+            raise RuleError(f"점수는 1점부터 {MAX_POINTS}점까지 정할 수 있어요.")
+        return name, price, emoji
+
+    def add_shop_item(self, name, price, emoji=""):
+        name, price, emoji = self._shop_fields(name, price, emoji)
+        with self._tx():
+            last = self.db.execute("SELECT COALESCE(MAX(sort),0) FROM shop_items").fetchone()[0]
+            cur = self.db.execute(
+                "INSERT INTO shop_items(name, emoji, price, sort) VALUES (?,?,?,?)", (name, emoji, price, last + 1))
+            self.db.execute("UPDATE shop_items SET key=? WHERE id=?", (f"item{cur.lastrowid}", cur.lastrowid))
+
+    def update_shop_item(self, key, name, price, emoji=""):
+        """물건의 이름·점수·그림을 고친다. 이미 산 이용권과 점수 일기는 바뀌지 않는다."""
+        name, price, emoji = self._shop_fields(name, price, emoji)
+        with self._tx():
+            cur = self.db.execute(
+                "UPDATE shop_items SET name=?, price=?, emoji=? WHERE key=? AND active=1", (name, price, emoji, key))
+            if cur.rowcount == 0:
+                raise RuleError("그 이용권을 찾지 못했어요.")
+
+    def move_shop_item(self, key, direction):
+        """물건을 한 칸 위(up)나 아래(down)로 옮긴다. 맨 끝에서는 그대로 둔다."""
+        if direction not in ("up", "down"):
+            raise RuleError("위나 아래로만 옮길 수 있어요.")
+        with self._tx():
+            ids = [r["id"] for r in self.db.execute("SELECT id FROM shop_items WHERE active=1 ORDER BY sort, id")]
+            row = self.db.execute("SELECT id FROM shop_items WHERE active=1 AND key=?", (key,)).fetchone()
+            if row is None:
+                raise RuleError("그 이용권을 찾지 못했어요.")
+            here = ids.index(row["id"])
+            there = here - 1 if direction == "up" else here + 1
+            if 0 <= there < len(ids):
+                ids[here], ids[there] = ids[there], ids[here]
+            self.db.executemany("UPDATE shop_items SET sort=? WHERE id=?", [(n, i) for n, i in enumerate(ids, 1)])
+
+    def delete_shop_item(self, key):
+        """가게에서 물건을 내린다. 아이가 이미 산 이용권은 그대로 쓸 수 있다."""
+        with self._tx():
+            cur = self.db.execute("UPDATE shop_items SET active=0 WHERE key=? AND active=1", (key,))
+            if cur.rowcount == 0:
+                raise RuleError("그 이용권을 찾지 못했어요.")
 
     # -- 보물찾기 -----------------------------------------------------------
     def hunt(self):

@@ -109,14 +109,6 @@ DEFAULT_TREASURES = [
 ]
 
 
-# 칭찬 가게: 점수로 사는 이용권. key 는 바꾸지 않는 이름표, 나머지는 화면에 보이는 모양과 값(점수).
-# 값은 아이들과 아빠가 정한 대로 여기서 바꾼다.
-SHOP = [
-    {"key": "game30", "name": "게임 30분권", "emoji": "🎮", "price": 5},
-]
-SHOP_BY_KEY = {i["key"]: i for i in SHOP}
-
-
 def load_treasures(options):
     raw_list = options.get("treasures")
     if not raw_list:
@@ -464,7 +456,7 @@ def build_state(me):
         "allow_minus": ALLOW_MINUS,
         "names": {**{m["id"]: m["name"] for m in MEMBERS}, "treasure": "보물 상자", "morning": "아침 미션"},
         "hunt": hunt_state(me),
-        "shop": SHOP,
+        "shop": STORE.shop(),
         "children": [
             {
                 "id": k["id"],
@@ -725,6 +717,22 @@ def api_reason_delete(me, data):
     STORE.delete_reason(data.get("id"))
 
 
+def api_shop_add(me, data):
+    STORE.add_shop_item(data.get("name"), data.get("price"), data.get("emoji"))
+
+
+def api_shop_update(me, data):
+    STORE.update_shop_item(data.get("key"), data.get("name"), data.get("price"), data.get("emoji"))
+
+
+def api_shop_move(me, data):
+    STORE.move_shop_item(data.get("key"), data.get("direction"))
+
+
+def api_shop_delete(me, data):
+    STORE.delete_shop_item(data.get("key"))
+
+
 def api_practice_clear(me, data):
     STORE.clear_practice()
 
@@ -767,7 +775,7 @@ def _ticket_note(ticket):
 
 
 def api_shop_buy(me, data):
-    item = SHOP_BY_KEY.get(data.get("item"))
+    item = STORE.shop_item(data.get("item"))
     if item is None:
         raise RuleError("가게에 없는 물건이에요.")
     ticket = STORE.buy_ticket(me["id"], item)
@@ -885,6 +893,10 @@ ROUTES = {
     "/api/reasons/update": ("parent", api_reason_update),
     "/api/reasons/move": ("parent", api_reason_move),
     "/api/reasons/delete": ("parent", api_reason_delete),
+    "/api/shop/add": ("parent", api_shop_add),
+    "/api/shop/update": ("parent", api_shop_update),
+    "/api/shop/move": ("parent", api_shop_move),
+    "/api/shop/delete": ("parent", api_shop_delete),
     "/api/practice/clear": ("parent", api_practice_clear),
     "/api/hunt/start": ("parent", api_hunt_start),
     "/api/hunt/end": ("parent", api_hunt_end),

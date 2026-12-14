@@ -11,6 +11,7 @@ let state = null;          // 서버에서 받은 최신 상태
 let sections = {};         // 화면 조각: 내용이 바뀐 조각만 다시 그린다
 let viewKey = "";          // 누구 화면인지 (바뀌면 전부 새로 그림)
 let reasonsOpen = false;   // "항목 고치기"를 펼쳐 두었는지
+let shopOpen = false;      // "이용권 고치기"를 펼쳐 두었는지
 let viewAs = null;         // 엄마 아빠가 보고 있는 아이 화면 (아이 id). 없으면 내 화면
 let coolUntil = { preset: 0, custom: 0 };   // 다시 보낼 수 있는 때 (칭찬 단추 / 직접 쓰기)
 const tickers = {};        // 1초마다 다시 계산해 보여 줄 것들 (남은 시간)
@@ -22,6 +23,8 @@ const form = {             // 입력하던 값은 화면이 다시 그려져도 
   exchange: { points: 1 },
   newReason: { label: "", points: 1, emoji: "" },
   editReason: null,        // 고치는 중인 항목 { id, label, points, emoji }
+  newItem: { name: "", price: 5, emoji: "" },
+  editItem: null,          // 고치는 중인 이용권 { key, name, price, emoji }
   hunt: { minutes: 30 },   // 보물찾기 시간(분)
 };
 let morningUntil = 0;      // 아침 미션을 끝낼 수 있게 되는 때 (ms)
@@ -645,6 +648,64 @@ function renderParent() {
               }
             },
           }, "단추 더하기")));
+    });
+
+  // 이용권(칭찬 가게 물건)도 칭찬 단추처럼 이름·그림·점수를 고치고 더하고 지울 수 있다.
+  if (form.editItem && !(state.shop || []).some((it) => it.key === form.editItem.key)) form.editItem = null;
+
+  section("shopedit", "이용권 가게",
+    { items: state.shop, editing: form.editItem && form.editItem.key }, () => {
+      const shop = state.shop || [];
+      const n = form.newItem;
+      const name = el("input", { type: "text", maxLength: 60, placeholder: "새 이용권 이름", value: n.name, oninput: () => { n.name = name.value; } });
+      const emoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: n.emoji, style: "width:110px", oninput: () => { n.emoji = emoji.value; } });
+      const price = stepper(n, "price", 1, 100);
+      const last = shop.length - 1;
+
+      const rowOf = (it, i) => {
+        const e = form.editItem;
+        if (e && e.key === it.key) {
+          const eName = el("input", { type: "text", maxLength: 60, placeholder: "이용권 이름", value: e.name, oninput: () => { e.name = eName.value; } });
+          const eEmoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: e.emoji, style: "width:110px", oninput: () => { e.emoji = eEmoji.value; } });
+          return el("li", { class: "editing" },
+            el("div", { class: "row" }, el("div", { class: "grow" }, eName), eEmoji),
+            el("div", { class: "row" }, stepper(e, "price", 1, 100),
+              el("button", {
+                type: "button", class: "primary", onclick: async () => {
+                  if (await act("api/shop/update", { key: e.key, name: e.name, price: e.price, emoji: e.emoji }, "이용권을 고쳤어요.")) {
+                    form.editItem = null; render();
+                  }
+                },
+              }, "저장"),
+              el("button", { type: "button", onclick: () => { form.editItem = null; render(); } }, "그만두기")));
+        }
+        const move = (direction) => act("api/shop/move", { key: it.key, direction });
+        return el("li", {},
+          el("span", { class: "moves" },
+            el("button", { type: "button", class: "small move", disabled: i === 0, ariaLabel: "위로 올리기", onclick: () => move("up") }, "▲"),
+            el("button", { type: "button", class: "small move", disabled: i === last, ariaLabel: "아래로 내리기", onclick: () => move("down") }, "▼")),
+          el("span", { class: "what" }, (it.emoji ? it.emoji + " " : "") + it.name),
+          el("span", { class: "plus" }, it.price + "점"),
+          el("button", {
+            type: "button", class: "small",
+            onclick: () => { form.editItem = { key: it.key, name: it.name, price: it.price, emoji: it.emoji || "" }; render(); },
+          }, "고치기"),
+          el("button", { type: "button", class: "small", onclick: () => act("api/shop/delete", { key: it.key }) }, "지우기"));
+      };
+
+      return el("details", { open: shopOpen, ontoggle: (ev) => { shopOpen = ev.currentTarget.open; } },
+        el("summary", {}, "이용권 고치기 (" + shop.length + "개)"),
+        el("p", { class: "muted" }, "고치거나 지워도 아이가 이미 산 이용권과 점수 일기는 그대로예요."),
+        shop.length ? el("ul", { class: "list" }, shop.map(rowOf)) : el("p", { class: "muted" }, "가게에 이용권이 없어요."),
+        el("div", { class: "row", style: "margin-top:12px" }, el("div", { class: "grow" }, name), emoji),
+        el("div", { class: "row" }, price,
+          el("button", {
+            type: "button", onclick: async () => {
+              if (await act("api/shop/add", { name: n.name, price: n.price, emoji: n.emoji }, "이용권을 더했어요.")) {
+                n.name = ""; n.emoji = ""; n.price = 5;
+              }
+            },
+          }, "이용권 더하기")));
     });
 
   if (state.practice) {
