@@ -816,6 +816,89 @@ def test_shop_manage(tmp):
         proc.kill()
 
 
+def test_events(tmp):
+    print("[9c] 시간 제한 이벤트 — 만들기, 시작, 시간 안에 다 했어요, 시간 지남, 부모 확인")
+    import datetime as dt
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "praise_bank" / "app"))
+    from store import RuleError, Store
+    # (1) 서버: 권한과 흐름
+    proc, base = start({"members": MEMBERS, "practice_mode": True}, tmp)
+    try:
+        dad, kid1, kid2 = Client(base, "dad"), Client(base, "kid1"), Client(base, "kid2")
+        ok(dad.state()["events"] == [] and dad.state()["event_runs"] == [], "처음에는 이벤트가 없다")
+        ok(kid1.call("/api/events/add", {"name": "양치하기", "points": 1, "minutes": 5})[0] == 403, "아이는 이벤트를 만들 수 없다")
+        ok(dad.call("/api/events/add", {"name": "양치하기", "emoji": "🪥", "points": 2, "minutes": 5})[0] == 200, "부모가 이벤트를 만든다")
+        ok(dad.call("/api/events/add", {"name": "옷 정리하기", "points": 1, "minutes": 10})[0] == 200, "하나 더 만든다")
+        ok(dad.call("/api/events/add", {"name": "", "points": 1, "minutes": 5})[0] == 400, "이름이 없으면 안 된다")
+        ok(dad.call("/api/events/add", {"name": "길다", "points": 1, "minutes": 121})[0] == 400, "121분은 안 된다")
+        ok(dad.call("/api/events/add", {"name": "짧다", "points": 1, "minutes": 0})[0] == 400, "0분은 안 된다")
+        evs = dad.state()["events"]
+        ok([e["name"] for e in evs] == ["양치하기", "옷 정리하기"] and evs[0]["minutes"] == 5, "만든 순서대로 보인다")
+        eid = evs[0]["id"]
+        ok(kid1.call("/api/events/start", {"id": eid, "children": ["kid1"]})[0] == 403, "아이는 이벤트를 시작시킬 수 없다")
+        ok(dad.call("/api/events/start", {"id": eid, "children": ["nobody"]})[0] == 400, "없는 아이에게는 못 시킨다")
+        ok(dad.call("/api/events/start", {"id": eid, "children": []})[0] == 400, "아무도 안 고르면 안 된다")
+        ok(kid1.state()["event"]["run"] is None, "시작 전에는 아이 화면에 이벤트가 없다")
+        ok(dad.call("/api/events/start", {"id": eid, "children": ["kid1"]})[0] == 200, "부모가 첫째에게 시작시킨다")
+        run = kid1.state()["event"]["run"]
+        ok(run and run["name"] == "양치하기" and 0 < run["left"] <= 300, "첫째 화면에 남은 시간이 뜬다")
+        ok(kid2.state()["event"]["run"] is None, "둘째에게는 안 뜬다")
+        ok(len(dad.state()["event_runs"]) == 1, "부모 화면에 하는 중인 이벤트가 뜬다")
+        ok(dad.call("/api/events/start", {"id": eid, "children": ["kid1", "kid2"]})[0] == 400
+           and kid2.state()["event"]["run"] is None, "이미 하는 아이가 있으면 아무에게도 시작하지 않는다")
+        _, out = dad.call("/api/dev/outbox")
+        ok("이벤트 시작" in json.dumps(out, ensure_ascii=False), "아이 폰 알림이 나간다")
+        ok(kid2.call("/api/event/finish", {"id": run["id"]})[0] == 400, "다른 아이의 이벤트는 끝낼 수 없다")
+        ok(dad.call("/api/event/finish", {"id": run["id"]})[0] == 403, "부모는 아이 대신 끝낼 수 없다")
+        ok(kid1.call("/api/event/finish", {"id": run["id"]})[0] == 200, "시간 안에 다 했어요")
+        st = kid1.state()
+        ok(st["event"]["run"] is None and st["event"]["recent"]["state"] == "done", "끝난 이벤트는 '확인 기다림'으로 보인다")
+        ok(bal(st, "kid1")["balance"] == 0, "부모가 확인하기 전에는 점수가 없다")
+        pend = dad.state()["pending"]
+        ok(len(pend) == 1 and pend[0]["points"] == 2 and "양치하기" in pend[0]["reason"], "부모 확인 목록에 요청이 온다")
+        ok(kid1.call("/api/event/finish", {"id": run["id"]})[0] == 400, "두 번 끝낼 수 없다")
+        ok(dad.call("/api/decide", {"id": pend[0]["id"], "approve": True})[0] == 200, "부모가 좋아요를 누르면")
+        ok(bal(kid1.state(), "kid1")["balance"] == 2, "점수가 들어간다")
+        # 그만두기, 고치기, 순서, 지우기
+        dad.call("/api/events/start", {"id": eid, "children": ["kid2"]})
+        rid = dad.state()["event_runs"][0]["id"]
+        ok(dad.call("/api/events/cancel", {"id": rid})[0] == 200 and dad.state()["event_runs"] == [], "부모가 그만두게 한다")
+        ok(kid2.call("/api/event/finish", {"id": rid})[0] == 400, "그만둔 이벤트는 끝낼 수 없다")
+        ok(dad.call("/api/events/update", {"id": eid, "name": "이 닦기", "emoji": "🪥", "points": 3, "minutes": 4})[0] == 200
+           and dad.state()["events"][0]["name"] == "이 닦기", "이벤트를 고친다")
+        ok(dad.call("/api/events/move", {"id": eid, "direction": "down"})[0] == 200
+           and dad.state()["events"][1]["name"] == "이 닦기", "순서를 바꾼다")
+        ok(dad.call("/api/events/delete", {"id": eid})[0] == 200 and len(dad.state()["events"]) == 1, "이벤트를 지운다")
+        ok(dad.call("/api/events/start", {"id": eid, "children": ["kid1"]})[0] == 400, "지운 이벤트는 시작할 수 없다")
+    finally:
+        proc.kill()
+    # (2) 시간이 지나면: 시계를 바꿔 끼운 저장소로 검사
+    kst = dt.timezone(dt.timedelta(hours=9))
+    now = {"t": dt.datetime(2026, 12, 14, 19, 0, tzinfo=kst)}
+    store = Store(str(Path(tmp) / "e.db"), practice=True)
+    store.clock = lambda: now["t"].astimezone(dt.timezone.utc)
+    store.add_event("양치하기", 2, 5, "🪥")
+    eid = store.events()[0]["id"]
+    run = store.start_event(eid, ["kid1"])[0]
+    now["t"] += dt.timedelta(minutes=4, seconds=59)
+    ok(store.event_info("kid1")["run"]["left"] == 1, "4분 59초 뒤에는 1초 남았다")
+    now["t"] += dt.timedelta(seconds=3)   # 제한 시간을 2초 넘김: 통신 시간으로 봐 준다
+    ok(store.finish_event("kid1", run["id"])["points"] == 2, "제한 시간 직후 몇 초는 봐 준다")
+    run = store.start_event(eid, ["kid1"])[0]
+    now["t"] += dt.timedelta(minutes=5, seconds=7)
+    try:
+        store.finish_event("kid1", run["id"]); late = False
+    except RuleError:
+        late = True
+    ok(late, "시간이 지나면 다 했어요를 눌러도 안 된다")
+    info = store.event_info("kid1")
+    ok(info["run"] is None and info["recent"]["state"] == "expired", "시간이 지난 이벤트는 '시간이 지남'으로 보인다")
+    ok(len(store.pending("kid1")) == 1, "시간이 지난 것은 부모 요청이 되지 않는다")
+    now["t"] += dt.timedelta(minutes=11)
+    ok(store.event_info("kid1")["recent"] is None, "10분이 지나면 아이 화면에서 사라진다")
+    ok(len(store.start_event(eid, ["kid1"])) == 1, "시간이 지난 뒤에는 다시 시작시킬 수 있다")
+
+
 def test_morning(tmp):
     print("[10] 아침 기상 미션 — 토요일만 쉼, 6:00~7:30, 5분, 하루 한 번, 1점")
     import datetime as dt
@@ -1046,6 +1129,8 @@ if __name__ == "__main__":
         test_shop(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_shop_manage(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_events(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_morning(tmp)
     with tempfile.TemporaryDirectory() as tmp:

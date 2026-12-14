@@ -478,8 +478,11 @@ def build_state(me):
         state["tickets"] = STORE.tickets(me["id"])
         state["used_tickets"] = STORE.recent_used(me["id"])
         state["morning"] = STORE.morning_info(me["id"])
+        state["event"] = STORE.event_info(me["id"])
     else:
         state["morning"] = STORE.morning_status()
+        state["events"] = STORE.events()                  # 만들어 둔 이벤트 틀
+        state["event_runs"] = STORE.event_runs()          # 지금 아이들이 하고 있는 이벤트
         state["tickets"] = STORE.tickets()                # 아이들이 가진 이용권 (확인할 것은 state="asked")
     if not ADDON:
         state["members"] = [{"id": m["id"], "name": m["name"], "role": m["role"]} for m in MEMBERS]
@@ -733,6 +736,40 @@ def api_shop_delete(me, data):
     STORE.delete_shop_item(data.get("key"))
 
 
+def api_event_add(me, data):
+    STORE.add_event(data.get("name"), data.get("points"), data.get("minutes"), data.get("emoji"))
+
+
+def api_event_update(me, data):
+    STORE.update_event(data.get("id"), data.get("name"), data.get("points"), data.get("minutes"), data.get("emoji"))
+
+
+def api_event_move(me, data):
+    STORE.move_event(data.get("id"), data.get("direction"))
+
+
+def api_event_delete(me, data):
+    STORE.delete_event(data.get("id"))
+
+
+def api_event_start(me, data):
+    ids = data.get("children")
+    kids = {k["id"]: k for k in children()}
+    if not isinstance(ids, list) or not ids or any(i not in kids for i in ids):
+        raise RuleError("누구에게 시킬지 골라 주세요.")
+    for run in STORE.start_event(data.get("id"), ids):
+        announce("event_start", kids[run["child"]], me, run["points"], f"{run['emoji']} {run['name']} ({run['minutes']}분)".strip())
+
+
+def api_event_cancel(me, data):
+    STORE.cancel_event(data.get("id"))
+
+
+def api_event_finish(me, data):
+    req = STORE.finish_event(me["id"], data.get("id"))
+    announce("request", me, me, req["points"], req["reason"])
+
+
 def api_practice_clear(me, data):
     STORE.clear_practice()
 
@@ -893,6 +930,13 @@ ROUTES = {
     "/api/reasons/update": ("parent", api_reason_update),
     "/api/reasons/move": ("parent", api_reason_move),
     "/api/reasons/delete": ("parent", api_reason_delete),
+    "/api/events/add": ("parent", api_event_add),
+    "/api/events/update": ("parent", api_event_update),
+    "/api/events/move": ("parent", api_event_move),
+    "/api/events/delete": ("parent", api_event_delete),
+    "/api/events/start": ("parent", api_event_start),
+    "/api/events/cancel": ("parent", api_event_cancel),
+    "/api/event/finish": ("child", api_event_finish),
     "/api/shop/add": ("parent", api_shop_add),
     "/api/shop/update": ("parent", api_shop_update),
     "/api/shop/move": ("parent", api_shop_move),

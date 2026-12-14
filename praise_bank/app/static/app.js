@@ -12,6 +12,8 @@ let sections = {};         // 화면 조각: 내용이 바뀐 조각만 다시 �
 let viewKey = "";          // 누구 화면인지 (바뀌면 전부 새로 그림)
 let reasonsOpen = false;   // "항목 고치기"를 펼쳐 두었는지
 let shopOpen = false;      // "이용권 고치기"를 펼쳐 두었는지
+let eventsOpen = false;    // "이벤트 고치기"를 펼쳐 두었는지
+const eventEnd = {};       // 하는 중인 이벤트가 끝나는 때 (ms): 이벤트 번호 → 시각. 남은 시간을 1초마다 다시 계산하려고
 let viewAs = null;         // 엄마 아빠가 보고 있는 아이 화면 (아이 id). 없으면 내 화면
 let coolUntil = { preset: 0, custom: 0 };   // 다시 보낼 수 있는 때 (칭찬 단추 / 직접 쓰기)
 const tickers = {};        // 1초마다 다시 계산해 보여 줄 것들 (남은 시간)
@@ -23,6 +25,8 @@ const form = {             // 입력하던 값은 화면이 다시 그려져도 
   exchange: { points: 1 },
   newReason: { label: "", points: 1, emoji: "" },
   editReason: null,        // 고치는 중인 항목 { id, label, points, emoji }
+  newEvent: { name: "", points: 1, minutes: 5, emoji: "" },
+  editEvent: null,         // 고치는 중인 이벤트 { id, name, points, minutes, emoji }
   newItem: { name: "", price: 5, emoji: "" },
   editItem: null,          // 고치는 중인 이용권 { key, name, price, emoji }
   hunt: { minutes: 30 },   // 보물찾기 시간(분)
@@ -608,6 +612,91 @@ function renderParent() {
   const hp = state.hunt;
   section("hunt", "보물찾기", { a: hp.active, f: hp.finds, d: hp.devices, r: hp.review, t: hp.tally, c: hp.complete }, huntParent);
 
+
+  // 시간 제한 이벤트: 부모가 틀을 만들어 두고, 아이를 골라 시작시킨다. 시간 안에 "다 했어요"를 누르면 확인 목록으로 온다.
+  const evs = state.events || [], runs = state.event_runs || [];
+  runs.forEach((r) => { if (!eventEnd[r.id]) eventEnd[r.id] = Date.now() + r.left * 1000; });
+  if (form.editEvent && !evs.some((e) => e.id === form.editEvent.id)) form.editEvent = null;
+  section("events", "⏱️ 시간 제한 이벤트",
+    { evs, runs: runs.map((r) => r.id), kids: kids.map((k) => k.id), editing: form.editEvent && form.editEvent.id }, () => {
+      const n = form.newEvent;
+      const last = evs.length - 1;
+      const running = runs.map((r) => {
+        const left = el("span", { class: "plus" });
+        const tick = () => { left.textContent = clock(Math.max(0, Math.ceil((eventEnd[r.id] - Date.now()) / 1000))); };
+        tick(); tickers["event" + r.id] = tick;
+        return el("li", {},
+          el("span", { class: "what" }, nameOf(r.child) + " · " + (r.emoji ? r.emoji + " " : "") + r.name),
+          left,
+          el("button", { type: "button", class: "small", onclick: () => act("api/events/cancel", { id: r.id }, "이벤트를 그만두게 했어요.") }, "그만두기"));
+      });
+      Object.keys(tickers).filter((k) => k.startsWith("event") && !runs.some((r) => k === "event" + r.id)).forEach((k) => delete tickers[k]);
+
+      const startRow = (e) => el("li", {},
+        el("span", { class: "what" }, (e.emoji ? e.emoji + " " : "") + e.name + " · " + e.minutes + "분 · +" + e.points + "점"),
+        ...kids.map((k) => el("button", {
+          type: "button", class: "small primary",
+          onclick: () => act("api/events/start", { id: e.id, children: [k.id] }, k.name + "에게 시작했어요! ⏱️"),
+        }, k.name + " 시작")),
+        kids.length > 1 ? el("button", {
+          type: "button", class: "small primary",
+          onclick: () => act("api/events/start", { id: e.id, children: kids.map((k) => k.id) }, "모두에게 시작했어요! ⏱️"),
+        }, "모두 시작") : null);
+
+      const rowOf = (e, i) => {
+        const ed = form.editEvent;
+        if (ed && ed.id === e.id) {
+          const eName = el("input", { type: "text", maxLength: 60, placeholder: "이벤트 이름", value: ed.name, oninput: () => { ed.name = eName.value; } });
+          const eEmoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: ed.emoji, style: "width:110px", oninput: () => { ed.emoji = eEmoji.value; } });
+          return el("li", { class: "editing" },
+            el("div", { class: "row" }, el("div", { class: "grow" }, eName), eEmoji),
+            el("div", { class: "row" }, stepper(ed, "points", 1, 100), stepper(ed, "minutes", 1, 120, "분")),
+            el("div", { class: "row" },
+              el("button", {
+                type: "button", class: "primary", onclick: async () => {
+                  if (await act("api/events/update", { id: ed.id, name: ed.name, points: ed.points, minutes: ed.minutes, emoji: ed.emoji }, "이벤트를 고쳤어요.")) {
+                    form.editEvent = null; render();
+                  }
+                },
+              }, "저장"),
+              el("button", { type: "button", onclick: () => { form.editEvent = null; render(); } }, "그만두기")));
+        }
+        const move = (direction) => act("api/events/move", { id: e.id, direction });
+        return el("li", {},
+          el("span", { class: "moves" },
+            el("button", { type: "button", class: "small move", disabled: i === 0, ariaLabel: "위로 올리기", onclick: () => move("up") }, "▲"),
+            el("button", { type: "button", class: "small move", disabled: i === last, ariaLabel: "아래로 내리기", onclick: () => move("down") }, "▼")),
+          el("span", { class: "what" }, (e.emoji ? e.emoji + " " : "") + e.name),
+          el("span", { class: "plus" }, e.minutes + "분 · +" + e.points),
+          el("button", {
+            type: "button", class: "small",
+            onclick: () => { form.editEvent = { id: e.id, name: e.name, points: e.points, minutes: e.minutes, emoji: e.emoji || "" }; render(); },
+          }, "고치기"),
+          el("button", { type: "button", class: "small", onclick: () => act("api/events/delete", { id: e.id }) }, "지우기"));
+      };
+
+      const name = el("input", { type: "text", maxLength: 60, placeholder: "새 이벤트 이름 (예: 양치하기)", value: n.name, oninput: () => { n.name = name.value; } });
+      const emoji = el("input", { type: "text", maxLength: 8, placeholder: "그림(선택)", value: n.emoji, style: "width:110px", oninput: () => { n.emoji = emoji.value; } });
+      return [
+        running.length ? el("div", {}, el("h3", {}, "지금 하고 있어요"), el("ul", { class: "list" }, running)) : null,
+        evs.length ? el("div", {}, el("h3", {}, "시작하기"), el("ul", { class: "list" }, evs.map(startRow)))
+                   : el("p", { class: "muted" }, "아직 이벤트가 없어요. 아래에서 만들어 봐요."),
+        el("details", { open: eventsOpen, ontoggle: (ev) => { eventsOpen = ev.currentTarget.open; } },
+          el("summary", {}, "이벤트 고치기 (" + evs.length + "개)"),
+          el("p", { class: "muted" }, "시간 안에 아이가 \"다 했어요\"를 누르면 확인할 것에 와요. 좋아요를 눌러야 점수가 들어가요."),
+          evs.length ? el("ul", { class: "list" }, evs.map(rowOf)) : null,
+          el("div", { class: "row", style: "margin-top:12px" }, el("div", { class: "grow" }, name), emoji),
+          el("div", { class: "row" }, stepper(n, "points", 1, 100), stepper(n, "minutes", 1, 120, "분"),
+            el("button", {
+              type: "button", onclick: async () => {
+                if (await act("api/events/add", { name: n.name, points: n.points, minutes: n.minutes, emoji: n.emoji }, "이벤트를 만들었어요.")) {
+                  n.name = ""; n.emoji = ""; n.points = 1; n.minutes = 5;
+                }
+              },
+            }, "이벤트 더하기"))),
+      ];
+    });
+
   curGroup = "todo";
   const asked = (state.tickets || []).filter((t) => t.state === "asked");
   const owned = (state.tickets || []).filter((t) => t.state === "owned");
@@ -794,6 +883,38 @@ function renderChild() {
   section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title, st: mo.steps, so: mo.steps_ok,
                                       a: morningForm.answers, w: morningForm.wrong }, () => morningChild(mo));
   if (sections.morning) sections.morning.node.hidden = !mo.open;
+
+
+  // 시간 제한 이벤트: 엄마 아빠가 시작시키면 남은 시간이 보이고, 시간 안에 "다 했어요"를 누르면 엄마 아빠가 확인해 줘요.
+  const evt = state.event || {};
+  const run = evt.run, recent = evt.recent;
+  if (run && !eventEnd[run.id]) eventEnd[run.id] = Date.now() + run.left * 1000;
+  section("event", "⏱️ 이벤트", { r: run && run.id, c: recent && [recent.id, recent.state] }, () => {
+    if (run) {
+      const left = el("p", { class: "label" });
+      const done = el("button", { type: "button", class: "primary" }, "다 했어요!");
+      const tick = () => {
+        const sec = Math.max(0, Math.ceil((eventEnd[run.id] - Date.now()) / 1000));
+        left.textContent = sec > 0 ? "⏳ 남은 시간 " + clock(sec) : "⏰ 시간이 끝났어요";
+        done.disabled = sec <= 0;
+      };
+      tick(); tickers.event = tick;
+      done.onclick = () => act("api/event/finish", { id: run.id }, "엄마 아빠에게 확인을 부탁했어요! 🙏");
+      return [
+        el("p", { class: "label" }, (run.emoji ? run.emoji + " " : "") + run.name + " (" + run.minutes + "분 안에 하면 " + run.points + "점!)"),
+        left,
+        el("div", { class: "row" }, done),
+      ];
+    }
+    delete tickers.event;
+    if (recent) {
+      return recent.state === "done"
+        ? el("p", { class: "label allfound" }, "👍 " + (recent.emoji ? recent.emoji + " " : "") + recent.name + " 다 했어요! 엄마 아빠가 확인하면 +" + recent.points + "점!")
+        : el("p", { class: "muted" }, "⏰ " + (recent.emoji ? recent.emoji + " " : "") + recent.name + " 시간이 지났어요. 다음에 또 해 봐요!");
+    }
+    return null;
+  });
+  if (sections.event) sections.event.node.hidden = !(run || recent);
 
   const hc = state.hunt;
   section("hunt", "보물찾기", { a: hc.active, b: hc.boxes, o: hc.opened, p: hc.pending_points, w: hc.waiting, f: hc.all_found }, huntChild);

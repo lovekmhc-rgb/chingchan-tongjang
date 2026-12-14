@@ -73,6 +73,12 @@ MESSAGES = {
         "title": "이용권은 조금 이따가",
         "body": "{reason} — 이용권은 그대로 있어요. 다음에 다시 눌러 봐요!",
     },
+    # 시간 제한 이벤트. {reason} 자리에 "이름 (제한 시간)" 이 들어간다.
+    "event_start": {
+        "to": "child",
+        "title": "⏱️ 이벤트 시작!",
+        "body": "{actor}: {reason} — 시간 안에 끝내면 {points}점!",
+    },
     # 아침 기상 미션
     "morning_done": {
         "to": "child",

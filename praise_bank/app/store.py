@@ -61,6 +61,33 @@ CREATE TABLE IF NOT EXISTS shop_items(
   sort   INTEGER NOT NULL DEFAULT 0
 );
 
+-- 시간 제한 이벤트: 부모가 만들어 두는 틀(events)과, 아이에게 시작시킨 한 번(event_runs).
+CREATE TABLE IF NOT EXISTS events(
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  name    TEXT    NOT NULL,
+  emoji   TEXT    NOT NULL DEFAULT '',
+  points  INTEGER NOT NULL,
+  minutes INTEGER NOT NULL,
+  active  INTEGER NOT NULL DEFAULT 1,
+  sort    INTEGER NOT NULL DEFAULT 0
+);
+-- state: running(하는 중) | done(시간 안에 "다 했어요", 부모 확인 요청이 감) | expired(시간이 지남) | cancelled(부모가 그만둠)
+CREATE TABLE IF NOT EXISTS event_runs(
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  practice   INTEGER NOT NULL DEFAULT 0,
+  child      TEXT    NOT NULL,
+  name       TEXT    NOT NULL,
+  emoji      TEXT    NOT NULL DEFAULT '',
+  points     INTEGER NOT NULL,
+  minutes    INTEGER NOT NULL,
+  started_at TEXT    NOT NULL,
+  ends_at    TEXT    NOT NULL,
+  state      TEXT    NOT NULL DEFAULT 'running',
+  closed_at  TEXT,
+  request_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS event_runs_child ON event_runs(practice, child, state, id);
+
 -- 보물찾기: 아빠가 "시작"을 누르면 한 판(hunt)이 열리고, 그동안 스티커를 찍으면 상자(find)가 하나 생긴다.
 CREATE TABLE IF NOT EXISTS hunts(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,6 +170,10 @@ SEED_REASONS = [
 SEED_SHOP = [
     ("game30", "게임 30분권", "🎮", 5),
 ]
+
+MAX_EVENT_MINUTES = 120   # 이벤트 제한 시간 (분)
+EVENT_GRACE = 5           # "다 했어요"를 누르는 데 걸리는 통신 시간으로 봐 주는 초
+EVENT_RECENT = 600        # 끝난 이벤트를 아이 화면에 보여 주는 시간(초)
 
 MAX_POINTS = 100      # 한 번에 주거나 요청할 수 있는 최대 점수
 MAX_REASON = 60       # 이유 글자 수
@@ -616,6 +647,155 @@ class Store:
             cur = self.db.execute("UPDATE shop_items SET active=0 WHERE key=? AND active=1", (key,))
             if cur.rowcount == 0:
                 raise RuleError("그 이용권을 찾지 못했어요.")
+
+    # -- 시간 제한 이벤트 -------------------------------------------------------
+    def events(self):
+        """부모가 만들어 둔 이벤트 틀 (화면 순서대로)."""
+        return self._rows("SELECT id, name, emoji, points, minutes FROM events WHERE active=1 ORDER BY sort, id")
+
+    def _event_fields(self, name, points, minutes, emoji):
+        name = _text(name, "이벤트 이름")
+        points = _int(points)
+        minutes = _int(minutes, "시간")
+        emoji = _text(emoji, "그림", required=False)[:8]
+        if not 1 <= points <= MAX_POINTS:
+            raise RuleError(f"점수는 1점부터 {MAX_POINTS}점까지 정할 수 있어요.")
+        if not 1 <= minutes <= MAX_EVENT_MINUTES:
+            raise RuleError(f"제한 시간은 1분부터 {MAX_EVENT_MINUTES}분까지 정할 수 있어요.")
+        return name, points, minutes, emoji
+
+    def add_event(self, name, points, minutes, emoji=""):
+        name, points, minutes, emoji = self._event_fields(name, points, minutes, emoji)
+        with self._tx():
+            last = self.db.execute("SELECT COALESCE(MAX(sort),0) FROM events").fetchone()[0]
+            self.db.execute("INSERT INTO events(name, emoji, points, minutes, sort) VALUES (?,?,?,?,?)",
+                            (name, emoji, points, minutes, last + 1))
+
+    def update_event(self, event_id, name, points, minutes, emoji=""):
+        """이벤트 틀을 고친다. 이미 시작한 것과 점수 내역은 바뀌지 않는다."""
+        event_id = _int(event_id, "번호")
+        name, points, minutes, emoji = self._event_fields(name, points, minutes, emoji)
+        with self._tx():
+            cur = self.db.execute("UPDATE events SET name=?, emoji=?, points=?, minutes=? WHERE id=? AND active=1",
+                                  (name, emoji, points, minutes, event_id))
+            if cur.rowcount == 0:
+                raise RuleError("그 이벤트를 찾지 못했어요.")
+
+    def move_event(self, event_id, direction):
+        event_id = _int(event_id, "번호")
+        if direction not in ("up", "down"):
+            raise RuleError("위나 아래로만 옮길 수 있어요.")
+        with self._tx():
+            ids = [r["id"] for r in self.db.execute("SELECT id FROM events WHERE active=1 ORDER BY sort, id")]
+            if event_id not in ids:
+                raise RuleError("그 이벤트를 찾지 못했어요.")
+            here = ids.index(event_id)
+            there = here - 1 if direction == "up" else here + 1
+            if 0 <= there < len(ids):
+                ids[here], ids[there] = ids[there], ids[here]
+            self.db.executemany("UPDATE events SET sort=? WHERE id=?", [(n, i) for n, i in enumerate(ids, 1)])
+
+    def delete_event(self, event_id):
+        with self._tx():
+            cur = self.db.execute("UPDATE events SET active=0 WHERE id=? AND active=1", (_int(event_id, "번호"),))
+            if cur.rowcount == 0:
+                raise RuleError("그 이벤트를 찾지 못했어요.")
+
+    def _expire_runs(self):
+        """제한 시간이 지난 이벤트를 "시간이 지남"으로 바꾼다."""
+        limit = (self.clock() - datetime.timedelta(seconds=EVENT_GRACE)).isoformat(timespec="seconds")
+        self.db.execute(
+            "UPDATE event_runs SET state='expired', closed_at=ends_at WHERE practice=? AND state='running' AND ends_at<?",
+            (self.practice, limit))
+
+    def start_event(self, event_id, child_ids):
+        """부모가 고른 아이들에게 이벤트를 시작시킨다. 이미 하는 중인 아이가 있으면 아무도 시작하지 않는다."""
+        event_id = _int(event_id, "번호")
+        if not isinstance(child_ids, list) or not child_ids:
+            raise RuleError("누구에게 시킬지 골라 주세요.")
+        with self._tx():
+            self._expire_runs()
+            ev = self.db.execute("SELECT * FROM events WHERE id=? AND active=1", (event_id,)).fetchone()
+            if ev is None:
+                raise RuleError("그 이벤트를 찾지 못했어요.")
+            for child in child_ids:
+                if self.db.execute("SELECT 1 FROM event_runs WHERE practice=? AND child=? AND state='running'",
+                                   (self.practice, child)).fetchone():
+                    raise RuleError("이미 이벤트를 하고 있는 아이가 있어요. 끝나거나 그만둔 뒤에 시작해요.")
+            now = self.clock()
+            ends = (now + datetime.timedelta(minutes=ev["minutes"])).isoformat(timespec="seconds")
+            made = []
+            for child in child_ids:
+                cur = self.db.execute(
+                    "INSERT INTO event_runs(practice, child, name, emoji, points, minutes, started_at, ends_at) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (self.practice, child, ev["name"], ev["emoji"], ev["points"], ev["minutes"],
+                     now.isoformat(timespec="seconds"), ends))
+                made.append({"id": cur.lastrowid, "child": child, "name": ev["name"], "emoji": ev["emoji"],
+                             "points": ev["points"], "minutes": ev["minutes"]})
+            return made
+
+    def finish_event(self, child, run_id):
+        """아이가 "다 했어요"를 누른다. 시간 안이면 부모에게 확인 요청이 간다."""
+        run_id = _int(run_id, "번호")
+        with self._tx():
+            self._expire_runs()
+            row = self.db.execute(
+                "SELECT * FROM event_runs WHERE id=? AND practice=? AND child=?",
+                (run_id, self.practice, child)).fetchone()
+            if row is None:
+                raise RuleError("그 이벤트를 찾지 못했어요.")
+            if row["state"] == "expired":
+                raise RuleError("시간이 지났어요. 다음에 또 해 봐요!")
+            if row["state"] != "running":
+                raise RuleError("벌써 끝난 이벤트예요.")
+            if len(self.pending(child)) >= MAX_PENDING:
+                raise RuleError("보낸 게 너무 많아요. 엄마 아빠 답을 먼저 기다려요.")
+            reason = f"{row['emoji']} {row['name']}".strip() + " (시간 안에 했어요)"
+            cur = self.db.execute(
+                "INSERT INTO requests(practice, child, kind, points, reason, created_at, source) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (self.practice, child, "points", row["points"], reason, self._stamp(), "event"))
+            self.db.execute("UPDATE event_runs SET state='done', closed_at=?, request_id=? WHERE id=?",
+                            (self._stamp(), cur.lastrowid, run_id))
+            return {"id": cur.lastrowid, "child": child, "points": row["points"], "reason": reason}
+
+    def cancel_event(self, run_id):
+        """부모가 하는 중인 이벤트를 그만두게 한다."""
+        with self._tx():
+            self._expire_runs()
+            cur = self.db.execute(
+                "UPDATE event_runs SET state='cancelled', closed_at=? WHERE id=? AND practice=? AND state='running'",
+                (self._stamp(), _int(run_id, "번호"), self.practice))
+            if cur.rowcount == 0:
+                raise RuleError("하는 중인 이벤트가 아니에요.")
+
+    def _run_view(self, row):
+        left = max(0, int((datetime.datetime.fromisoformat(row["ends_at"]) - self.clock()).total_seconds()))
+        return {"id": row["id"], "child": row["child"], "name": row["name"], "emoji": row["emoji"],
+                "points": row["points"], "minutes": row["minutes"], "state": row["state"],
+                "left": left if row["state"] == "running" else 0}
+
+    def event_runs(self):
+        """부모 화면용: 지금 아이들이 하고 있는 이벤트."""
+        with self.lock:
+            self._expire_runs()
+            rows = self.db.execute(
+                "SELECT * FROM event_runs WHERE practice=? AND state='running' ORDER BY id", (self.practice,)).fetchall()
+            return [self._run_view(r) for r in rows]
+
+    def event_info(self, child):
+        """아이 화면용: 하는 중인 이벤트(run)와, 방금 끝난 이벤트(recent: 시간 안에 했거나 시간이 지난 것)."""
+        with self.lock:
+            self._expire_runs()
+            run = self.db.execute(
+                "SELECT * FROM event_runs WHERE practice=? AND child=? AND state='running' ORDER BY id DESC LIMIT 1",
+                (self.practice, child)).fetchone()
+            since = (self.clock() - datetime.timedelta(seconds=EVENT_RECENT)).isoformat(timespec="seconds")
+            last = self.db.execute(
+                "SELECT * FROM event_runs WHERE practice=? AND child=? AND state IN ('done','expired') AND closed_at>=? "
+                "ORDER BY id DESC LIMIT 1", (self.practice, child, since)).fetchone()
+            return {"run": self._run_view(run) if run else None, "recent": self._run_view(last) if last else None}
 
     # -- 보물찾기 -----------------------------------------------------------
     def hunt(self):
@@ -1111,7 +1291,7 @@ class Store:
         if self.practice:
             raise RuleError("진짜 모드에서만 쓸 수 있어요.")
         with self._tx():
-            for table in ("ledger", "requests", "finds", "hunts", "tickets", "morning"):
+            for table in ("ledger", "requests", "finds", "hunts", "tickets", "morning", "event_runs"):
                 self.db.execute(f"DELETE FROM {table} WHERE practice=0")
 
     # -- 연습 기록 지우기 ----------------------------------------------------
@@ -1125,3 +1305,4 @@ class Store:
             self.db.execute("DELETE FROM hunts WHERE practice=1")
             self.db.execute("DELETE FROM tickets WHERE practice=1")
             self.db.execute("DELETE FROM morning WHERE practice=1")
+            self.db.execute("DELETE FROM event_runs WHERE practice=1")
