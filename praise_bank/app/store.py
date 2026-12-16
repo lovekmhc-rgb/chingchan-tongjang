@@ -186,7 +186,7 @@ HUNT_DEFAULT = 30     # 보물찾기 시간(분): 기본 / 가장 짧게 / 가�
 HUNT_SHORTEST = 5
 HUNT_LONGEST = 180
 MORNING_OFF_WEEKDAY = 5    # 쉬는 요일 (월=0 … 토=5, 일=6)
-MORNING_STEPS = 40         # 끝내려면 걸어야 하는 걸음 수 (시작한 뒤부터 센다)
+MORNING_STEPS = 50         # 끝내려면 걸어야 하는 걸음 수 (시작한 뒤부터 센다)
 MORNING_START = (6, 0)    # 아침 미션이 보이는 때 (한국 시간, 토요일은 쉼)
 MORNING_END = (7, 30)     # 이 시각이 지나면 카드가 사라진다
 MORNING_GRACE = 5 * 60     # 7시 30분 전에 시작했으면 이만큼(초) 더 끝낼 수 있다 (센서가 늦게 올라와서)
@@ -243,6 +243,9 @@ class Store:
     def __init__(self, path, practice=False, preset_wait=PRESET_WAIT, custom_wait=CUSTOM_WAIT, morning_wait=MORNING_MIN, morning_anytime=False, morning_extra=None):
         self.practice = 1 if practice else 0
         self.waits = {"preset": max(0, int(preset_wait)), "custom": max(0, int(custom_wait))}
+        self.morning_tag = False    # True 면 아침 미션을 끝내려면 NFC 스티커를 찍어야 한다 (설정 morning_tag)
+        self.morning_tag_place = "" # 스티커가 붙은 곳 (화면에 보여 주는 말)
+        self.tag_reader = None      # 아이 id 를 받아 그 아이 폰이 스티커를 마지막으로 찍은 때(datetime), 안 찍었으면 False, 못 읽으면 None
         self.steps_reader = None    # 아이 id 를 받아 폰의 걸음 수 센서 값(정수)을 돌려주는 함수. 못 읽으면 None
         self.morning_extra = morning_extra    # 그날만: 이 시각(한국 시간, datetime)까지 아침 미션을 연다
         self.morning_anytime = bool(morning_anytime)    # 시험용: 요일·시간 상관없이 아침 미션을 연다
@@ -1208,6 +1211,21 @@ class Store:
             start = now
         return {"ok": True, "steps": now - start}
 
+    def _tag_progress(self, row, child):
+        """미션을 시작한 뒤에 그 아이 폰으로 스티커를 찍었는지. 스티커가 필요 없는 설정이면 항상 통과다.
+        못 읽으면(ok False) 걸음 센서처럼 엄마 아빠 확인을 부탁할 수 있다."""
+        if not self.morning_tag:
+            return {"required": False, "ok": True, "scanned": True}
+        if self.tag_reader is None:
+            return {"required": True, "ok": False, "scanned": False}
+        try:
+            seen = self.tag_reader(child)
+        except Exception:
+            seen = None
+        if seen is None:
+            return {"required": True, "ok": False, "scanned": False}
+        return {"required": True, "ok": True, "scanned": bool(seen) and seen >= _parse(row["started_at"])}
+
     def morning_info(self, child):
         """아이 화면용 아침 미션 상태. 시간이 아니면 open 이 False 다."""
         win = self.morning_window()
@@ -1220,6 +1238,8 @@ class Store:
         info["mission"] = morning.public_mission(win["day"])
         info["points"] = MORNING_POINTS
         info["min_minutes"] = max(1, self.morning_wait // 60)
+        info["tag_enabled"] = bool(self.morning_tag)    # 스티커를 찍어야 하는 설정인지 (시작 전 안내용)
+        info["tag_place"] = self.morning_tag_place
         if row:
             info["started"] = True
             info["done"] = bool(row["done_at"])
@@ -1229,6 +1249,12 @@ class Store:
                 prog = self._steps_progress(row, child)
                 info["steps_ok"] = prog["ok"]
                 info["steps"] = min(prog["steps"], MORNING_STEPS * 20)
+                tag = self._tag_progress(row, child)
+                info["tag_required"] = tag["required"]
+                if tag["required"]:
+                    info["tag_ok"] = tag["ok"]
+                    info["tag_scanned"] = tag["scanned"]
+                    info["tag_place"] = self.morning_tag_place
         return info
 
     def morning_status(self):
@@ -1272,12 +1298,15 @@ class Store:
                 raise RuleError(f"아직이에요! 몸을 더 움직여 봐요. {wait_text(wait)} 뒤에 끝낼 수 있어요.")
             wrong = morning.check_answers(win["day"], answers)
             prog = self._steps_progress(row, child)
+            tag = self._tag_progress(row, child)
             if wrong:
                 return {"ok": False, "wrong": wrong}
-            if not prog["ok"]:
+            if not prog["ok"] or not tag["ok"]:
                 return {"ok": False, "wrong": [], "nosensor": True}
             if prog["steps"] < MORNING_STEPS:
                 return {"ok": False, "wrong": [], "short": MORNING_STEPS - prog["steps"]}
+            if not tag["scanned"]:
+                return {"ok": False, "wrong": [], "notag": True}
             cur = self.db.execute(
                 "INSERT INTO ledger(practice, child, points, kind, reason, actor, created_at) VALUES (?,?,?,?,?,?,?)",
                 (self.practice, child, MORNING_POINTS, "morning", "☀️ 아침 미션", "morning", _now()))
@@ -1295,13 +1324,14 @@ class Store:
                 raise RuleError("먼저 아침 미션을 시작해요!")
             if row["done_at"]:
                 raise RuleError("오늘 아침 미션은 벌써 끝냈어요!")
-            if self._steps_progress(row, child)["ok"]:
-                raise RuleError("걸음 수가 읽히고 있어요. 40걸음을 걸어 봐요!")
+            if self._steps_progress(row, child)["ok"] and self._tag_progress(row, child)["ok"]:
+                raise RuleError(f"걸음 수가 읽히고 있어요. {MORNING_STEPS}걸음을 걸어 봐요!"
+                                + (" 스티커도 찍어요!" if self.morning_tag else ""))
             if morning.check_answers(win["day"], answers):
                 raise RuleError("퀴즈를 먼저 모두 맞혀요!")
             if len(self.pending(child)) >= MAX_PENDING:
                 raise RuleError("보낸 게 너무 많아요. 엄마 아빠 답을 먼저 기다려요.")
-            reason = "☀️ 아침 미션 (걸음 수를 못 읽어서 확인 부탁)"
+            reason = "☀️ 아침 미션 (걸음 수·스티커를 못 읽어서 확인 부탁)"
             cur = self.db.execute(
                 "INSERT INTO requests(practice, child, kind, points, reason, created_at, source) VALUES (?,?,?,?,?,?,?)",
                 (self.practice, child, "points", MORNING_POINTS, reason, self._stamp(), "morning"))

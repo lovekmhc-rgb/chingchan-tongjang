@@ -206,29 +206,41 @@ function morningChild(mo) {
   const move = mo.mission.move;
   if (!mo.started) {
     return [
-      el("p", {}, "일찍 일어났구나! 👏 퀴즈를 풀고, 휴대폰을 가지고 " + (mo.steps_needed || 40) + "걸음을 걸으면 " + (mo.points || 1) + "점을 받아요."),
+      el("p", {}, "일찍 일어났구나! 👏 퀴즈를 풀고, " + (mo.tag_enabled
+        ? "휴대폰을 들고 " + (mo.tag_place ? mo.tag_place + "에 있는 " : "") + "스티커에 폰을 대고, " + (mo.steps_needed || 50) + "걸음을 걸으면 "
+        : "휴대폰을 가지고 " + (mo.steps_needed || 50) + "걸음을 걸으면 ") + (mo.points || 1) + "점을 받아요."),
       el("p", { class: "muted" }, "오늘 미션: " + move.emoji + " " + move.title),
       el("button", { type: "button", class: "primary", onclick: () => { morningForm.answers = []; morningForm.wrong = []; morningForm.auto = false; act("api/morning/start", {}, "좋아요! 몸을 깨워 봐요 💪"); } }, "미션 시작!"),
     ];
   }
   const quiz = mo.mission.quiz;
   const status = el("p", { class: "label" });
-  const need = mo.steps_needed || 40;
+  const need = mo.steps_needed || 50;
+  const tagNeed = !!mo.tag_required;                 // 스티커를 찍어야 하는 설정인지
+  const tagUnread = tagNeed && mo.tag_ok === false;  // 스티커를 읽을 수 없는지
+  const unread = mo.steps_ok === false || tagUnread; // 걸음 수나 스티커를 읽을 수 없으면 엄마 아빠에게 확인을 부탁한다
+  const place = mo.tag_place ? mo.tag_place + "에 있는 " : "";
   const steps = mo.steps || 0;
-  const stepBox = mo.steps_ok === false
-    ? el("p", { class: "label" }, "👣 걸음 수를 읽을 수 없어요. 퀴즈를 다 맞히면 엄마 아빠에게 확인을 부탁할 수 있어요.")
-    : el("p", { class: "label" }, "👣 걸음 수 " + Math.min(steps, need) + " / " + need + (steps >= need ? " ✅" : ""));
-  const done = el("button", { type: "button", class: "primary" }, mo.steps_ok === false ? "엄마 아빠에게 확인 부탁하기" : "다 했어요!");
+  const stepBox = unread
+    ? el("p", { class: "label" }, (tagUnread ? "📍 스티커나 " : "") + "👣 걸음 수를 읽을 수 없어요. 퀴즈를 다 맞히면 엄마 아빠에게 확인을 부탁할 수 있어요.")
+    : el("div", {}, ...[
+      el("p", { class: "label" }, "👣 걸음 수 " + Math.min(steps, need) + " / " + need + (steps >= need ? " ✅" : "")),
+      tagNeed ? el("p", { class: "label" }, "📍 " + place + "스티커에 폰 대기 " + (mo.tag_scanned ? "✅" : "— 아직이에요")) : null,
+    ].filter(Boolean));
+  const tagDone = !tagNeed || mo.tag_scanned;
+  const done = el("button", { type: "button", class: "primary" }, unread ? "엄마 아빠에게 확인 부탁하기" : "다 했어요!");
   const refreshButton = () => {
     const left = Math.max(0, Math.ceil((morningUntil - Date.now()) / 1000));
     const all = quiz.every((_, i) => morningForm.answers[i] != null);
     status.textContent = left > 0
       ? "몸을 움직이는 중! " + clock(left) + " 뒤에 끝낼 수 있어요"
-      : (all ? (mo.steps_ok === false ? "다 골랐어요. 아래 단추를 눌러요" : steps >= need ? "걸음 수가 다 찼어요! 바로 확인할게요" : "퀴즈를 다 골랐어요! 이제 " + (need - steps) + "걸음 더 걸어요. (걸음 숫자는 1분쯤마다 올라와요)")
+      : (all ? (unread ? "다 골랐어요. 아래 단추를 눌러요"
+                 : !tagDone ? "퀴즈를 다 골랐어요! 이제 " + place + "스티커에 폰을 대 봐요 📍"
+                 : steps >= need ? "다 됐어요! 바로 확인할게요" : "퀴즈를 다 골랐어요! 이제 " + (need - steps) + "걸음 더 걸어요. (걸음 숫자는 1분쯤마다 올라와요)")
              : "퀴즈를 풀어요");
     done.disabled = left > 0 || !all || morningForm.busy;
     // 걸음 수가 채워지면 단추를 누르지 않아도 한 번 자동으로 확인한다. (안 되면 아이가 직접 누른다)
-    if (all && left <= 0 && mo.steps_ok !== false && steps >= need && !morningForm.busy && !morningForm.auto) {
+    if (all && left <= 0 && !unread && tagDone && steps >= need && !morningForm.busy && !morningForm.auto) {
       morningForm.auto = true;
       done.click();
     }
@@ -237,7 +249,7 @@ function morningChild(mo) {
   done.onclick = async () => {
     morningForm.busy = true; refreshButton();
     try {
-      const ask = mo.steps_ok === false;
+      const ask = unread;
       const data = await api(ask ? "api/morning/ask" : "api/morning/finish", { answers: morningForm.answers });
       if (data.result && data.result.asked) {
         toast("엄마 아빠에게 확인을 부탁했어요! 🙏");
@@ -246,8 +258,11 @@ function morningChild(mo) {
         morningForm.answers = []; morningForm.wrong = [];
         toast("🎉 아침 미션 성공! +" + data.result.points + "점");
         state = data.state; render();
+      } else if (data.result && data.result.notag) {
+        toast("스티커를 아직 안 찍었어요! " + place + "스티커에 폰을 대 봐요 📍", true);
+        state = data.state || state; render();
       } else if (data.result && (data.result.short || data.result.nosensor)) {
-        toast(data.result.short ? "아직 " + data.result.short + "걸음 남았어요! 더 걸어요 👣 (숫자가 올라오는 데 1분쯤 걸려요. 잠깐 뒤에 다시 눌러 봐요)" : "걸음 수를 읽을 수 없어요. 확인 단추가 나올 거예요.", true);
+        toast(data.result.short ? "아직 " + data.result.short + "걸음 남았어요! 더 걸어요 👣 (숫자가 올라오는 데 1분쯤 걸려요. 잠깐 뒤에 다시 눌러 봐요)" : "걸음 수나 스티커를 읽을 수 없어요. 확인 단추가 나올 거예요.", true);
         state = data.state || state; render();
       } else {
         const wrong = (data.result && data.result.wrong) || [];
@@ -878,9 +893,9 @@ function renderChild() {
       el("div", { class: "muted" }, "돈으로 바꾸면 " + won(me.balance) +
         (me.reserved ? " · 돈으로 바꾸는 중 " + me.reserved + "점" : ""))));
 
-  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 퀴즈를 풀고 40걸음을 걸으면 2점!
+  // 아침 미션: 토요일만 빼고 아침 6시~7시 30분에만 보인다. 퀴즈를 풀고 50걸음을 걸으면 2점!
   const mo = state.morning || {};
-  section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title, st: mo.steps, so: mo.steps_ok,
+  section("morning", "☀️ 아침 미션", { o: mo.open, s: mo.started, d: mo.done, m: mo.mission && mo.mission.move.title, st: mo.steps, so: mo.steps_ok, ts: mo.tag_scanned, to: mo.tag_ok,
                                       a: morningForm.answers, w: morningForm.wrong }, () => morningChild(mo));
   if (sections.morning) sections.morning.node.hidden = !mo.open;
 

@@ -866,6 +866,50 @@ def read_steps(child_id):
 STORE.steps_reader = read_steps
 
 
+# 설정 morning_tag: 아침 미션에 쓸 NFC 스티커의 태그 아이디(HA 설정 → 태그에서 스티커에 써 넣은 것). 비우면 걸음 수만 본다.
+# 설정 morning_tag_place: 스티커가 붙은 곳 (아이 화면에 "화장실 스티커에 폰을 대요" 처럼 보인다).
+MORNING_TAG = str(OPTIONS.get("morning_tag") or "").strip()[:64]
+MORNING_TAG_PLACE = " ".join(str(OPTIONS.get("morning_tag_place") or "").split())[:20]
+STORE.morning_tag = bool(MORNING_TAG)
+STORE.morning_tag_place = MORNING_TAG_PLACE
+_tag_entity = {"id": "", "at": 0.0}      # 태그 아이디 → HA 항목 이름(tag.xxx), 30초마다 다시 찾는다
+
+
+def read_tag_scan(child_id):
+    """아침 스티커를 그 아이 폰이 마지막으로 찍은 때(datetime). 안 찍었거나 다른 사람이 찍었으면 False, 읽을 수 없으면 None.
+    누구 폰인지 모르는 폰이 찍었으면 None (엄마 아빠에게 확인을 부탁할 수 있게)."""
+    if os.environ.get("FAKE_TAG_SCAN") and not ADDON:
+        return datetime.datetime.fromisoformat(os.environ["FAKE_TAG_SCAN"])
+    if not MORNING_TAG:
+        return None
+    if not _tag_entity["id"] or time.time() - _tag_entity["at"] > TAG_REFRESH:
+        states = HOME.get_json("/states")
+        if states is None:
+            return None
+        _tag_entity["id"] = next((x["entity_id"] for x in states if x["entity_id"].startswith("tag.")
+                                  and (x.get("attributes") or {}).get("tag_id") == MORNING_TAG), "")
+        _tag_entity["at"] = time.time()
+    if not _tag_entity["id"]:
+        return None          # HA 에 그 태그가 없다
+    state = HOME.get_json(f"/states/{_tag_entity['id']}")
+    if not state:
+        return None
+    if state.get("state") in (None, "", "unknown", "unavailable"):
+        return False         # 아직 한 번도 안 찍었다
+    who = device_member(str((state.get("attributes") or {}).get("last_scanned_by_device_id") or ""))
+    if who is None:
+        return None
+    if who["id"] != child_id:
+        return False
+    try:
+        return datetime.datetime.fromisoformat(state["state"])
+    except ValueError:
+        return None
+
+
+STORE.tag_reader = read_tag_scan
+
+
 def api_morning_ask(me, data):
     req = STORE.morning_ask(me["id"], data.get("answers"))
     announce("request", me, me, req["points"], req["reason"])

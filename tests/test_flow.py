@@ -975,15 +975,15 @@ def test_morning(tmp):
     ok(res["ok"] is False and res["wrong"] == [0, 1, 2] and store.balance("kid1") == 0, "틀리면 점수가 안 들어가고 틀린 문제를 알려 준다")
     res = store.morning_finish("kid1", [good[0], bad[1], good[2]])
     ok(res["wrong"] == [1], "틀린 문제만 알려 준다")
-    ok(store.morning_info("kid1")["steps"] == 0 and store.morning_info("kid1")["steps_needed"] == 40, "시작할 때는 0걸음으로 보인다")
+    ok(store.morning_info("kid1")["steps"] == 0 and store.morning_info("kid1")["steps_needed"] == 50, "시작할 때는 0걸음으로 보인다")
     res = store.morning_finish("kid1", good)
-    ok(res["ok"] is False and res.get("short") == 40 and store.balance("kid1") == 0, "퀴즈를 맞혀도 걷지 않으면 성공이 아니다")
-    steps["n"] = 1039
-    ok(store.morning_info("kid1")["steps"] == 39 and store.morning_finish("kid1", good).get("short") == 1, "39걸음이면 1걸음 남았다고 알려 준다")
+    ok(res["ok"] is False and res.get("short") == 50 and store.balance("kid1") == 0, "퀴즈를 맞혀도 걷지 않으면 성공이 아니다")
+    steps["n"] = 1049
+    ok(store.morning_info("kid1")["steps"] == 49 and store.morning_finish("kid1", good).get("short") == 1, "49걸음이면 1걸음 남았다고 알려 준다")
     ok(refused(store.morning_ask, "kid1", good), "걸음 수가 읽히면 대신 확인을 부탁할 수 없다")
-    steps["n"] = 1040
+    steps["n"] = 1050
     ok(store.morning_finish("kid1", bad)["wrong"] == [0, 1, 2], "걸음을 채워도 퀴즈를 틀리면 점수가 없다")
-    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 2, "퀴즈를 맞히고 40걸음을 걸으면 2점이 들어간다")
+    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 2, "퀴즈를 맞히고 50걸음을 걸으면 2점이 들어간다")
     ok(any(h["kind"] == "morning" and h["points"] == 2 for h in store.history("kid1")), "점수 일기에 아침 미션이 남는다")
     ok(refused(store.morning_finish, "kid1", good) and refused(store.morning_start, "kid1") and store.balance("kid1") == 2,
        "같은 날 두 번은 받을 수 없다")
@@ -1022,7 +1022,7 @@ def test_morning(tmp):
     at(18, 7, 33)
     ok(store.morning_info("kid1")["open"], "7시 30분 전에 시작했으면 몇 분 더 보인다")
     ok(refused(store.morning_start, "kid2"), "7시 30분 뒤에는 새로 시작할 수 없다")
-    steps["n"] = 2040
+    steps["n"] = 2050
     good18 = [q["answer"] for q in morning.mission_for(dt.date(2026, 12, 18))["quiz"]]
     ok(store.morning_finish("kid1", good18)["ok"], "7시 30분 뒤라도 시작해 둔 아이는 끝낼 수 있다")
     at(18, 7, 36)
@@ -1077,7 +1077,7 @@ def test_morning(tmp):
         code, data = kid1.call("/api/morning/finish", {"answers": bad})
         ok(code == 200 and data["result"]["ok"] is False and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 틀리면 점수가 없다")
         code, data = kid1.call("/api/morning/finish", {"answers": good})
-        ok(code == 200 and data["result"].get("short") == 40 and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 퀴즈를 맞혀도 걸음이 모자라면 점수가 없다")
+        ok(code == 200 and data["result"].get("short") == 50 and bal(kid1.state(), "kid1")["balance"] == 0, "서버: 퀴즈를 맞혀도 걸음이 모자라면 점수가 없다")
         ok(kid1.state()["morning"]["steps"] == 0 and kid1.state()["morning"]["steps_ok"], "서버: 걸음 수가 화면 정보에 있다")
         ok(kid1.call("/api/morning/ask", {"answers": good})[0] == 400, "서버: 걸음 수가 읽히면 대신 확인을 부탁할 수 없다")
     finally:
@@ -1100,6 +1100,66 @@ def test_morning(tmp):
         ok(Client(base, "kid1").state()["morning"]["open"] is False, "서버: 토요일에는 카드가 닫혀 있다")
     finally:
         proc.kill()
+
+
+def test_morning_tag(tmp):
+    print("[10b] 아침 미션 — NFC 스티커 찍기 + 걸음 (설정 morning_tag)")
+    import datetime as dt
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "praise_bank" / "app"))
+    import morning
+    from store import RuleError, Store
+    kst = dt.timezone(dt.timedelta(hours=9))
+    now = {"t": dt.datetime(2026, 12, 14, 6, 0, tzinfo=kst)}
+    store = Store(str(Path(tmp) / "t.db"), practice=True)
+    store.clock = lambda: now["t"].astimezone(dt.timezone.utc)
+    store.morning_wait = 0
+    store.morning_tag, store.morning_tag_place = True, "화장실"
+    steps, scan = {"n": 1000}, {"v": False}
+    store.steps_reader = lambda child: steps["n"]
+    store.tag_reader = lambda child: scan["v"]
+
+    def refused(func, *args):
+        try:
+            func(*args)
+        except RuleError:
+            return True
+        return False
+
+    good = [q["answer"] for q in morning.mission_for(dt.date(2026, 12, 14))["quiz"]]
+    store.morning_start("kid1")
+    info = store.morning_info("kid1")
+    ok(info["tag_required"] and info["tag_place"] == "화장실" and info["tag_scanned"] is False and info["tag_ok"], "스티커 정보가 화면에 간다")
+    steps["n"] = 1050
+    res = store.morning_finish("kid1", good)
+    ok(res.get("notag") is True and store.balance("kid1") == 0, "걸음을 채워도 스티커를 안 찍으면 점수가 없다")
+    ok(refused(store.morning_ask, "kid1", good), "스티커와 걸음이 읽히면 대신 확인을 부탁할 수 없다")
+    # 시작하기 전에 찍은 것은 세지 않는다
+    scan["v"] = dt.datetime(2026, 12, 14, 5, 59, tzinfo=kst)
+    ok(store.morning_finish("kid1", good).get("notag") is True and store.morning_info("kid1")["tag_scanned"] is False,
+       "시작하기 전에 찍은 스티커는 세지 않는다")
+    scan["v"] = dt.datetime(2026, 12, 14, 6, 0, 30, tzinfo=kst)
+    steps["n"] = 1049
+    ok(store.morning_finish("kid1", good).get("short") == 1, "스티커를 찍어도 걸음이 모자라면 점수가 없다")
+    steps["n"] = 1050
+    ok(store.morning_finish("kid1", good)["ok"] and store.balance("kid1") == 2, "스티커를 찍고 50걸음을 걸으면 2점이 들어간다")
+    # 스티커를 못 읽으면 엄마 아빠에게 확인을 부탁할 수 있다
+    store.tag_reader = lambda child: None
+    store.morning_start("kid2")
+    ok(store.morning_info("kid2")["tag_ok"] is False, "스티커를 못 읽으면 못 읽는다고 알려 준다")
+    ok(store.morning_finish("kid2", good).get("nosensor") is True, "스티커를 못 읽으면 스스로 끝낼 수 없다")
+    asked = store.morning_ask("kid2", good)
+    ok(asked["points"] == 2 and len(store.pending("kid2")) == 1, "확인 요청이 엄마 아빠에게 간다")
+    # 설정이 없으면 예전처럼 걸음만 본다
+    store.morning_tag = False
+    now["t"] = dt.datetime(2026, 12, 15, 6, 0, tzinfo=kst)
+    store.tag_reader = lambda child: False
+    store.morning_start("kid1")
+    steps["n"] = 3000
+    store.morning_start("kid2")
+    steps["n"] = 3050
+    good15 = [q["answer"] for q in morning.mission_for(dt.date(2026, 12, 15))["quiz"]]
+    ok("tag_required" in store.morning_info("kid1") and store.morning_info("kid1")["tag_required"] is False, "스티커 설정이 없으면 필요 없다고 나온다")
+    ok(store.morning_finish("kid2", good15)["ok"], "스티커 설정이 없으면 걸음만으로 끝난다")
 
 
 def test_reset(tmp):
@@ -1167,6 +1227,8 @@ if __name__ == "__main__":
         test_events(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_morning(tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        test_morning_tag(tmp)
     with tempfile.TemporaryDirectory() as tmp:
         test_reset(tmp)
     print(f"\n모두 통과 ({checks}개)")
