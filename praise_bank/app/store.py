@@ -492,7 +492,7 @@ class Store:
         return total
 
     def report_game(self, child, game, run, points=1, event="clear", daily_limit=None):
-        """게임 신호(완주, 코인 1,000개, 신기록)를 아빠 승인 대기 요청으로 만든다. 같은 run 이면 None (이미 받음).
+        """게임 신호(완주, 코인 1,000개, 신기록, 동물 잡기 라운드)를 아빠 승인 대기 요청으로 만든다. 같은 run 이면 None (이미 받음).
         daily_limit 이 있으면 하루(한국 날짜)에 게임으로 받는 점수를 그만큼까지만 만든다. 넘으면 {"capped": True}."""
         game = _text(game, "게임 이름")
         run = str(run or "").strip()
@@ -508,6 +508,7 @@ class Store:
             reason = {
                 "coin1000": f"🪙 {game} 코인 1,000개 모음",
                 "record": f"⏱️ {game} 신기록",
+                "animal": f"🐾 {game} 동물 잡기 라운드",
             }.get(event, f"🎮 {game} 완주")
             self.db.execute("INSERT INTO game_runs(run, created_at) VALUES (?,?)", (run, _now()))
             cur = self.db.execute(

@@ -718,6 +718,14 @@ def test_game_report(tmp):
         code, data = post(base, rec, "s3cret")
         rp = [p for p in dad.state()["pending"] if p["child"] == "kid2" and "신기록" in p["reason"]]
         ok(code == 200 and len(rp) == 1 and rp[0]["points"] == 1, "신기록 신호도 1점 승인 요청이 된다")
+        ani = {"event": "animal", "child": "kid2", "game": "탈출 게임", "run": "ani1"}
+        code, data = post(base, ani, "s3cret")
+        ap = [p for p in dad.state()["pending"] if p["child"] == "kid2" and "동물 잡기" in p["reason"]]
+        ok(code == 200 and len(ap) == 1 and ap[0]["points"] == 1 and "🐾" in ap[0]["reason"],
+           "동물 잡기 라운드 신호도 1점 승인 요청이 된다")
+        ok(post(base, {**ani, "run": "ani2"}, "s3cret")[0] == 200
+           and len([p for p in dad.state()["pending"] if p["child"] == "kid2" and "동물 잡기" in p["reason"]]) == 2,
+           "2점 라운드는 신호를 두 번 보내 요청이 두 개 생긴다")
     finally:
         proc.kill()
     capdir = tempfile.mkdtemp()  # 새 저장 파일에서 한도를 센다
