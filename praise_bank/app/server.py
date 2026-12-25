@@ -712,6 +712,12 @@ def api_decide(me, data):
              me, req["points"], req["reason"], req["note"], req["balance"])
 
 
+def api_revoke(me, data):
+    r = STORE.revoke(data.get("id"), me["id"])
+    announce("revoke", BY_ID.get(r["child"], {"id": r["child"], "name": r["child"], "notify": ""}),
+             me, r["points"], r["reason"], balance=r["balance"])
+
+
 def api_reason_add(me, data):
     STORE.add_reason(data.get("label"), data.get("points"), data.get("emoji"))
 
@@ -978,6 +984,7 @@ def api_hunt_settle(me, data):
 ROUTES = {
     "/api/give": ("parent", api_give),
     "/api/decide": ("parent", api_decide),
+    "/api/revoke": ("parent", api_revoke),
     "/api/reasons/add": ("parent", api_reason_add),
     "/api/reasons/update": ("parent", api_reason_update),
     "/api/reasons/move": ("parent", api_reason_move),

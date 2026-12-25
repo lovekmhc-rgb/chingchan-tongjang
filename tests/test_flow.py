@@ -177,6 +177,22 @@ def test_flow(tmp):
         ok({x["status"] for x in d} == {"approved", "rejected"} and
            any(x["note"] == "이유를 더 자세히" for x in d), "아이가 승인/거절 결과와 메모를 본다")
 
+        # 승인한 점수 / 직접 준 점수 취소 (기록은 남기고 -점수 줄을 더한다)
+        hist = dad.state()["history"]
+        appr = next(h for h in hist if h["kind"] == "request" and h["child"] == "kid1" and h["points"] == 2)
+        ok(kid1.call("/api/revoke", {"id": appr["id"]})[0] in (401, 403), "아이는 취소할 수 없다")
+        code, data = dad.call("/api/revoke", {"id": appr["id"]})
+        ok(code == 200 and bal(data["state"], "kid1")["balance"] == 5, "승인한 2점을 취소하면 5점")
+        top = data["state"]["history"][0]
+        ok(top["kind"] == "revoke" and top["points"] == -2, "취소 줄이 -2점으로 적힌다")
+        ok(next(h for h in data["state"]["history"] if h["id"] == appr["id"])["revoked"] == 1, "원래 줄은 취소됨 표시")
+        ok(dad.call("/api/revoke", {"id": appr["id"]})[0] == 400, "같은 내역을 두 번 취소할 수 없다")
+        ok(dad.call("/api/revoke", {"id": top["id"]})[0] == 400, "취소 줄은 다시 취소할 수 없다")
+        code, data = dad.call("/api/decide", {"id": pend[0]["id"], "approve": True})
+        ok(code == 400, "취소한 요청을 다시 승인할 수는 없다")
+        ok(dad.call("/api/give", {"child": "kid1", "points": 2, "reason": "2점 다시"})[0] == 200
+           and bal(dad.state(), "kid1")["balance"] == 7, "점수를 다시 줘서 7점으로 맞춘다")
+
         # 환전
         ok(kid1.call("/api/request", {"kind": "exchange", "points": 8})[0] == 400, "가진 것보다 많이 환전 신청 불가")
         ok(kid1.call("/api/request", {"kind": "exchange", "points": 0})[0] == 400, "0점 환전 불가")
@@ -264,7 +280,7 @@ def test_flow(tmp):
         events = [o["payload"] for o in out if o["path"] == "/events/praise_bank"]
         ok([e["action"] for e in events] == [
             "give", "give", "give", "request", "request", "request_approved", "request_rejected",
-            "exchange_request", "exchange_request", "exchange_approved"], "HA 이벤트가 순서대로 나간다")
+            "revoke", "give", "exchange_request", "exchange_request", "exchange_approved"], "HA 이벤트가 순서대로 나간다")
         ok(events[5]["balance"] == 7 and events[9]["won"] == 500 and events[0]["practice"] is False,
            "이벤트에 남은 점수·금액이 들어 있다")
         sensors = [o for o in out if o["path"] == "/states/sensor.praise_bank_kid1"]

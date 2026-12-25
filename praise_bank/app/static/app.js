@@ -180,7 +180,7 @@ function stepper(target, key, min, max, unit = "점") {
 
 
 // 내역은 한 쪽에 PAGE_SIZE 줄만 보여 주고, 더 있으면 아래 단추로 넘겨 본다.
-function historyList(showChild) {
+function historyList(showChild, canRevoke) {
   const all = state.history;
   if (!all.length) return el("p", { class: "muted" }, "아직 적힌 게 없어요.");
   const pages = Math.ceil(all.length / PAGE_SIZE);
@@ -188,10 +188,14 @@ function historyList(showChild) {
   const go = (delta) => { historyPage += delta; render(); };
   const rows = all.slice(historyPage * PAGE_SIZE, (historyPage + 1) * PAGE_SIZE);
   return [
-    el("ul", { class: "list" }, rows.map((h) => el("li", {},
+    el("ul", { class: "list" }, rows.map((h) => el("li", { class: h.revoked ? "revoked" : "" },
       signed(h.points),
-      el("span", { class: "what" }, (showChild ? nameOf(h.child) + " · " : "") + h.reason),
-      el("span", { class: "when" }, nameOf(h.actor) + " · " + when(h.created_at))))),
+      el("span", { class: "what" }, (showChild ? nameOf(h.child) + " · " : "") + h.reason + (h.revoked ? " (취소됨)" : "")),
+      el("span", { class: "when" }, nameOf(h.actor) + " · " + when(h.created_at)),
+      canRevoke && !h.revoked && h.points > 0 && (h.kind === "request" || h.kind === "give") && el("button", {
+        type: "button", class: "small",
+        onclick: () => { if (confirm(nameOf(h.child) + "의 \"" + h.reason + "\" " + h.points + "점을 취소할까요?")) act("api/revoke", { id: h.id }, h.points + "점을 취소했어요."); },
+      }, "취소")))),
     pages > 1 && el("div", { class: "pager" },
       el("button", { type: "button", class: "small", disabled: historyPage === 0, onclick: () => go(-1) }, "◀ 앞으로"),
       el("span", { class: "muted" }, (historyPage + 1) + " / " + pages),
@@ -747,7 +751,7 @@ function renderParent() {
   });
 
   curGroup = "history";
-  section("history", "점수 일기", { rows: state.history, page: historyPage }, () => historyList(true));
+  section("history", "점수 일기", { rows: state.history, page: historyPage }, () => historyList(true, true));
 
   curGroup = "manage";
   // 고치던 항목이 그사이 지워졌으면 고치기를 그만둔다.

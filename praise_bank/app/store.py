@@ -17,13 +17,20 @@ CREATE TABLE IF NOT EXISTS ledger(
   practice   INTEGER NOT NULL DEFAULT 0,
   child      TEXT    NOT NULL,
   points     INTEGER NOT NULL,          -- +받음 / -씀
-  kind       TEXT    NOT NULL,          -- give | request | exchange | shop(이용권 사기) | morning(아침 미션)
+  kind       TEXT    NOT NULL,          -- give | request | revoke(취소) | exchange | shop(이용권 사기) | morning(아침 미션)
   reason     TEXT    NOT NULL,
   actor      TEXT    NOT NULL,          -- 처리한 사람(member id)
   ref_id     INTEGER,                   -- requests.id (있을 때)
   created_at TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ledger_child ON ledger(practice, child, id);
+
+CREATE TABLE IF NOT EXISTS revocations(   -- 이미 준 점수를 취소한 기록 (원래 ledger 줄 하나당 한 번)
+  ledger_id  INTEGER PRIMARY KEY,
+  revoke_id  INTEGER NOT NULL,          -- 취소로 새로 적힌 ledger 줄
+  actor      TEXT    NOT NULL,
+  created_at TEXT    NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS requests(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,7 +39,7 @@ CREATE TABLE IF NOT EXISTS requests(
   kind       TEXT    NOT NULL,          -- points(점수 요청) | exchange(환전 신청)
   points     INTEGER NOT NULL,
   reason     TEXT    NOT NULL DEFAULT '',
-  status     TEXT    NOT NULL DEFAULT 'pending',  -- pending | approved | rejected | cancelled
+  status     TEXT    NOT NULL DEFAULT 'pending',  -- pending | approved | rejected | cancelled | revoked(승인했다가 취소)
   note       TEXT    NOT NULL DEFAULT '',
   decided_by TEXT,
   created_at TEXT    NOT NULL,
@@ -331,12 +338,14 @@ class Store:
         )
 
     def history(self, child=None, limit=50):
-        sql = "SELECT id, child, points, kind, reason, actor, created_at FROM ledger WHERE practice=?"
+        sql = ("SELECT l.id, l.child, l.points, l.kind, l.reason, l.actor, l.created_at, "
+               "(r.ledger_id IS NOT NULL) AS revoked FROM ledger l "
+               "LEFT JOIN revocations r ON r.ledger_id = l.id WHERE l.practice=?")
         args = [self.practice]
         if child:
-            sql += " AND child=?"
+            sql += " AND l.child=?"
             args.append(child)
-        return self._rows(sql + " ORDER BY id DESC LIMIT ?", args + [limit])
+        return self._rows(sql + " ORDER BY l.id DESC LIMIT ?", args + [limit])
 
     def pending(self, child=None):
         sql = (
@@ -561,6 +570,36 @@ class Store:
             req["note"] = note
             req["balance"] = self.balance(req["child"])
             return req
+
+    def revoke(self, ledger_id, actor):
+        """이미 받은 점수(승인한 요청, 직접 준 점수)를 취소한다. 지우지 않고 '-점수' 줄을 새로 적어 기록을 남긴다.
+        이미 써서 점수가 모자라도 취소할 수 있다(잔액이 0보다 작아질 수 있음)."""
+        with self._tx():
+            row = self.db.execute(
+                "SELECT * FROM ledger WHERE id=? AND practice=?",
+                (_int(ledger_id, "번호"), self.practice),
+            ).fetchone()
+            if row is None or row["kind"] not in ("request", "give") or row["points"] <= 0:
+                raise RuleError("취소할 수 있는 내역이 아니에요.")
+            if self.db.execute("SELECT 1 FROM revocations WHERE ledger_id=?", (row["id"],)).fetchone():
+                raise RuleError("벌써 취소했어요.")
+            reason = "취소: " + row["reason"]
+            cur = self.db.execute(
+                "INSERT INTO ledger(practice, child, points, kind, reason, actor, ref_id, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (self.practice, row["child"], -row["points"], "revoke", reason, actor, row["ref_id"], _now()),
+            )
+            self.db.execute(
+                "INSERT INTO revocations(ledger_id, revoke_id, actor, created_at) VALUES (?,?,?,?)",
+                (row["id"], cur.lastrowid, actor, _now()),
+            )
+            if row["kind"] == "request" and row["ref_id"]:
+                self.db.execute(
+                    "UPDATE requests SET status='revoked' WHERE id=? AND practice=? AND status='approved'",
+                    (row["ref_id"], self.practice),
+                )
+            return {"child": row["child"], "points": -row["points"], "reason": row["reason"],
+                    "balance": self.balance(row["child"])}
 
     # -- 칭찬 항목 (부모) ----------------------------------------------------
     def _reason_fields(self, label, points, emoji):

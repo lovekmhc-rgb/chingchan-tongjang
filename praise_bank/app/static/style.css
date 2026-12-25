@@ -237,3 +237,5 @@ details.group .badge[hidden] { display: none; }
 .gbody section { box-shadow: none; border-width: 2px; }
 /* 묶음 안에 칸이 하나뿐이면 묶음 제목과 겹치는 칸 제목은 감춘다 */
 .gbody section:only-child > h2 { display: none; }
+
+.list li.revoked .what { text-decoration: line-through; opacity: .6; }

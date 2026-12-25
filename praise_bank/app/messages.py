@@ -22,6 +22,11 @@ MESSAGES = {
         "title": "점수 {points}점",
         "body": "{actor}: {reason} (지금 {balance}점)",
     },
+    "revoke": {
+        "to": "child",
+        "title": "점수 취소 {points}점",
+        "body": "{actor}: {reason} (지금 {balance}점)",
+    },
     "request": {
         "to": "parents",
         "title": "{child}: 점수 주세요!",
